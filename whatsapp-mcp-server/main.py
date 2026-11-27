@@ -10,6 +10,7 @@ from pydantic import Field
 
 import media_preview
 import transcription
+import video
 from mcp_config import resolve_host, resolve_port, resolve_transport
 from parent_watchdog import install_stdio_parent_watchdog
 from whatsapp import (
@@ -1083,6 +1084,77 @@ def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dic
         "message": "Transcribed",
         "transcript": f"{transcription.label(model, provider)}{text}",
     }
+
+
+@mcp.tool()
+def transcribe_video(
+    message_id: str, chat_jid: str, max_frames: int = video.DEFAULT_MAX_FRAMES, force: bool = False
+) -> Any:
+    """Let the AI watch a WhatsApp video: timestamped speech plus key frames.
+
+    Downloads the video, extracts the audio with ffmpeg, transcribes it with the
+    same engine as transcribe_audio (each line prefixed with [mm:ss]) and picks
+    up to max_frames key frames by scene change, filled in at even intervals
+    for static footage. Returns the transcript followed by each frame as an
+    image labelled with its timestamp. The transcript is also stored on the
+    message row, so list_messages shows it afterwards; frames are always
+    re-extracted. Videos without an audio track return frames only.
+
+    Args:
+        message_id: The ID of the message containing the video
+        chat_jid: The JID of the chat containing the message
+        max_frames: Number of key frames to return, 1 to 16 (default 8)
+        force: Transcribe again even when a transcript is already stored
+
+    Returns:
+        A list with the transcript text and the labelled frames, or a dictionary explaining the failure
+    """
+    try:
+        video.validate_max_frames(max_frames)
+    except video.VideoError as exc:
+        return {"success": False, "message": str(exc)}
+
+    file_path = whatsapp_download_media(message_id, chat_jid)
+    if not file_path:
+        return {"success": False, "message": "Failed to download media. WhatsApp expires old media."}
+    if not video.is_video(file_path):
+        return {
+            "success": False,
+            "message": "This message is not a video. Use view_media or transcribe_audio.",
+            "file_path": file_path,
+        }
+
+    stored = None if force else video.stored_video_transcript(MESSAGES_DB_PATH, message_id, chat_jid)
+    try:
+        with tempfile.TemporaryDirectory() as work_dir:
+            if stored:
+                result = video.analyse_frames_only(file_path, work_dir, max_frames)
+                transcript_text = stored
+            else:
+                result = video.analyse(file_path, work_dir, max_frames)
+                transcript_text = result["transcript"]
+                if transcript_text:
+                    provider = transcription.provider_name()
+                    video.store_video_transcript(
+                        MESSAGES_DB_PATH,
+                        message_id,
+                        chat_jid,
+                        transcript_text,
+                        transcription.configured_model(provider),
+                    )
+    except (video.VideoError, transcription.TranscriptionError) as exc:
+        return {"success": False, "message": str(exc), "file_path": file_path}
+
+    header = f"Video of {video.format_time(result['duration'])}."
+    if not result["has_audio"]:
+        header += " No audio track."
+    elif not transcript_text:
+        header += " No speech detected."
+    parts: list[Any] = [header + ("\n\nTranscript:\n" + transcript_text if transcript_text else "")]
+    for moment, data in result["frames"]:
+        parts.append(f"Frame at {video.format_time(moment)}")
+        parts.append(Image(data=data, format="jpeg"))
+    return parts
 
 
 def shutdown_handler(signum, frame):
