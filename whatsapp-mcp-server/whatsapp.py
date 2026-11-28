@@ -1,8 +1,10 @@
+import functools
 import json
 import os
 import os.path
 import re
 import sqlite3
+import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
@@ -13,6 +15,9 @@ import requests
 
 import audio
 from contact_cards import parse_vcards
+
+# stdout carries the MCP protocol on the stdio transport, so diagnostics go to stderr.
+print = functools.partial(print, file=sys.stderr)  # noqa: A001
 
 # Configuration via environment variables with sensible defaults
 _DEFAULT_BRIDGE_STORE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "whatsapp-bridge", "store")
