@@ -105,6 +105,7 @@ A failing blocking job is a hard block — fix it or explain in the PR why it's 
 | `WHATSAPP_MEDIA_ROOTS` | `~/.local/share/whatsapp-mcp/outbox` | Path-list of directories allowed for outbound media files |
 | `WHATSAPP_DEVICE_NAME` | `whatsmeow` (whatsmeow default) | Linked-device label shown in WhatsApp > Linked Devices. Applied at pair time only (`store.DeviceProps.Os`); re-pair to change |
 | `WHATSAPP_PAIR_PHONE` | unset | Phone number (digits, with country code) to pair by 8-character code instead of QR. Only used while the bridge has no session; the code is logged as `PAIRING CODE: XXXX-XXXX` |
+| `WHATSAPP_SEND_ALLOWLIST` | unset | Comma-separated JIDs the bridge may send to. When set, the bridge is fail-closed: send, react, typing, interactive-reply, delete and edit only reach listed recipients (403 otherwise), health, download, mark-read and history still work, and every other endpoint returns 403. Unset keeps the previous behaviour |
 | `WHATSAPP_TIMEZONE` | system local time | IANA timezone for message/chat times returned by the MCP tools (DB stays in UTC) |
 | `WHATSAPP_ALIASES_PATH` | `contact_aliases.json` next to `messages.db` | Contact aliases kept by the MCP only (`set_contact_alias`); never sent to WhatsApp |
 | `WHATSAPP_MCP_TRANSPORT` | `stdio` | MCP transport to serve clients: `stdio`, `http`, or `sse` |
