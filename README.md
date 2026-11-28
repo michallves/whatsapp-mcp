@@ -619,6 +619,8 @@ Copy `.env.example` to `.env` and configure as needed:
 | `WHATSAPP_BRIDGE_CONTAINER_STORE_DIR`    | `/app/store`                             | Store path as the bridge sees it when it runs in Docker; reported media paths under it are mapped to the host store next to `messages.db` |
 | `WHATSAPP_MEDIA_ROOTS` | `~/.local/share/whatsapp-mcp/outbox`     | Path-list of directories allowed for outbound media files |
 | `WHATSAPP_DEVICE_NAME` | `whatsmeow` (whatsmeow default)          | Label shown for this connection under WhatsApp > Linked Devices. Set to a recognisable name. Applies at pair time only (re-pair to change) |
+| `WHATSAPP_PAIR_PHONE` | unset | Phone number (digits, with country code) to pair by 8-character code instead of QR. Only used while the bridge has no session; the code is logged as `PAIRING CODE: XXXX-XXXX` |
+| `WHATSAPP_SEND_ALLOWLIST` | unset | Comma-separated JIDs the bridge may send to. When set, the bridge is fail-closed: send, react, typing, interactive-reply, delete and edit only reach listed recipients (403 otherwise), health, download, mark-read and history still work, and every other endpoint returns 403. Unset keeps the previous behaviour |
 | `WHATSAPP_TIMEZONE` | system local time | IANA timezone (e.g. `America/Fortaleza`) used for message and chat times returned by the MCP tools; the database keeps UTC |
 | `WHATSAPP_ALIASES_PATH` | `contact_aliases.json` next to `messages.db` | File that stores contact aliases set with `set_contact_alias` |
 | `WHATSAPP_MCP_TRANSPORT` | `stdio`                                | MCP transport to serve clients: `stdio`, `http`, or `sse` |
