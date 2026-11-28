@@ -1430,6 +1430,10 @@ func resolveMentionJIDs(client *whatsmeow.Client, mentions []string) []string {
 
 // Function to send a WhatsApp message
 func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, recipient string, message string, mediaPath string, quotedMsgID string, quotedSenderJID string, quotedContent string, mentions []string) (bool, string) {
+	if !sendGuard.allows(recipient) {
+		return false, "recipient not in send allowlist"
+	}
+
 	if !client.IsConnected() {
 		return false, "Not connected to WhatsApp"
 	}
@@ -2386,7 +2390,7 @@ func extractDirectPathFromURL(url string) string {
 func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, token string, allowedMediaRoots []string) *http.ServeMux {
 	allowedHosts := buildAllowedHosts(port)
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
-		return withAuth(token, allowedHosts, h)
+		return withSendGuard(sendGuard, withAuth(token, allowedHosts, h))
 	}
 	mux := http.NewServeMux()
 
