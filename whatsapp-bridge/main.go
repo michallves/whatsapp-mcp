@@ -3228,6 +3228,10 @@ func main() {
 				continue
 			}
 
+			if pairPhone := strings.TrimSpace(os.Getenv("WHATSAPP_PAIR_PHONE")); pairPhone != "" {
+				go requestPairingCode(ctx, client, pairPhone, logger)
+			}
+
 			// Print QR codes for pairing with the phone.
 			switch renderPairingQRCodes(qrChan, os.Stdout, func(code string, w io.Writer) {
 				qrterminal.GenerateHalfBlock(code, qrterminal.L, w)
