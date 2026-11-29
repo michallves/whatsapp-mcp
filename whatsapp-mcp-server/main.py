@@ -1,9 +1,11 @@
+import functools
 import os
 import signal
 import sys
 import tempfile
 from typing import Annotated, Any
 
+import anyio
 import requests
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import Field
@@ -100,6 +102,18 @@ from whatsapp import (
 # Initialize FastMCP server. Env-var handling is deferred to the __main__ block
 # so importing this module never parses env vars or exits the process.
 mcp = FastMCP("whatsapp")
+
+
+def threaded_tool():
+    def register(fn):
+        @functools.wraps(fn)
+        async def run(*args, **kwargs):
+            return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+
+        mcp.add_tool(run)
+        return fn
+
+    return register
 
 PreviewDimension = Annotated[
     int,
@@ -1147,7 +1161,7 @@ def get_group_profile_pictures(group_jid: str, dest_dir: str | None = None, prev
     return whatsapp_get_group_profile_pictures(group_jid, dest_dir, preview)
 
 
-@mcp.tool()
+@threaded_tool()
 def download_media(message_id: str, chat_jid: str) -> dict[str, Any]:
     """Download media from a WhatsApp message and get the local file path.
 
@@ -1166,7 +1180,7 @@ def download_media(message_id: str, chat_jid: str) -> dict[str, Any]:
         return {"success": False, "message": "Failed to download media"}
 
 
-@mcp.tool()
+@threaded_tool()
 def view_media(
     message_id: str,
     chat_jid: str,
@@ -1207,7 +1221,7 @@ def view_media(
     return Image(data=data, format=image_format)
 
 
-@mcp.tool()
+@threaded_tool()
 def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dict[str, Any]:
     """Transcribe a WhatsApp voice note and return its text.
 
@@ -1276,7 +1290,7 @@ def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dic
     }
 
 
-@mcp.tool()
+@threaded_tool()
 def transcribe_video(
     message_id: str, chat_jid: str, max_frames: int = video.DEFAULT_MAX_FRAMES, force: bool = False
 ) -> Any:
