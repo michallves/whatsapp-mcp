@@ -3144,6 +3144,10 @@ func main() {
 
 		case *events.Connected:
 			logger.Infof("✓ Successfully connected to WhatsApp servers")
+			go subscribeWatchedPresence(client, logger)
+
+		case *events.ChatPresence:
+			forwardChatPresence(v)
 
 		case *events.LoggedOut:
 			logger.Warnf("⚠️  Device logged out, please scan QR code to log in again")
