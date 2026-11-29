@@ -3183,6 +3183,7 @@ func main() {
 
 		case *events.ChatPresence:
 			emitGatewayPresence(v)
+			forwardChatPresence(v)
 
 		case *events.Connected:
 			logger.Infof("✓ Successfully connected to WhatsApp servers")
@@ -3190,6 +3191,7 @@ func main() {
 				emitGatewayEvent("connection.update", map[string]interface{}{"state": "open", "wuid": client.Store.ID.String()})
 				emitGatewayContacts(client)
 			}
+			go subscribeWatchedPresence(client, logger)
 
 		case *events.LoggedOut:
 			logger.Warnf("⚠️  Device logged out, please scan QR code to log in again")
