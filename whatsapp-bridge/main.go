@@ -3209,6 +3209,17 @@ func main() {
 		}
 	})
 
+	// Start the REST API before pairing so /api/qr can serve the pairing code
+	// to a gateway while the device is not linked yet. Endpoints that need a
+	// live session answer 503 until the client is connected.
+	allowedMediaRoots, mrErr := resolveMediaRoots()
+	if mrErr != nil {
+		logger.Errorf("Failed to resolve media roots: %v", mrErr)
+		return
+	}
+	logger.Infof("Allowed media roots: %v", allowedMediaRoots)
+	startRESTServer(client, messageStore, port, bridgeToken, allowedMediaRoots)
+
 	// Create channel to track connection success
 	connected := make(chan bool, 1)
 
@@ -3304,17 +3315,6 @@ connectionSuccess:
 
 	// port and bridgeToken were already resolved above, before the connect/
 	// pairing loop, so the setup banner could print immediately.
-
-	// Resolve the allow-listed roots that media_path values in /api/send must
-	// live under. See media_path.go for the rationale.
-	allowedMediaRoots, mrErr := resolveMediaRoots()
-	if mrErr != nil {
-		logger.Errorf("Failed to resolve media roots: %v", mrErr)
-		return
-	}
-	logger.Infof("Allowed media roots: %v", allowedMediaRoots)
-
-	startRESTServer(client, messageStore, port, bridgeToken, allowedMediaRoots)
 
 	// Create a channel to keep the main goroutine alive
 	exitChan := make(chan os.Signal, 1)
