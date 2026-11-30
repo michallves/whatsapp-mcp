@@ -2402,6 +2402,8 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 
 	// Contact names written to the phone address book (see contact_edit.go)
 	registerContactEditEndpoint(mux, auth, client)
+	registerPairingEndpoint(mux, auth, client)
+	registerLocationAndContactsEndpoints(mux, auth, client)
 	registerCheckNumbersEndpoint(mux, auth, client)
 
 	// Delete (revoke) and edit own messages (see message_manage.go)
@@ -2891,6 +2893,7 @@ func renderPairingQRCodes(qrChan <-chan whatsmeow.QRChannelItem, w io.Writer, re
 		switch evt.Event {
 		case "code":
 			codes++
+			pairing.setCode(evt.Code)
 			// Terminal output is best-effort; keep draining pairing events if a write fails.
 			if codes == 1 {
 				_, _ = fmt.Fprintln(w, "\nScan this QR code with your WhatsApp app:")
@@ -2900,8 +2903,10 @@ func renderPairingQRCodes(qrChan <-chan whatsmeow.QRChannelItem, w io.Writer, re
 			renderQR(evt.Code, w)
 			_, _ = fmt.Fprintln(w, "\nWaiting for QR code scan...")
 		case "success":
+			pairing.setState(pairingStateConnected)
 			return pairingQRSucceeded
 		case "timeout":
+			pairing.setState(pairingStateTimeout)
 			return pairingQRTimedOut
 		}
 	}
