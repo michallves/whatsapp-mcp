@@ -37,6 +37,9 @@ func (p *pairingTracker) setCode(code string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state, p.code, p.updatedAt = pairingStateQR, code, time.Now()
+	if img, err := qrPNGBase64(code); err == nil {
+		emitGatewayEvent("qrcode.updated", map[string]interface{}{"qrcode": map[string]interface{}{"base64": img, "code": code}})
+	}
 }
 
 func (p *pairingTracker) setState(state string) {
