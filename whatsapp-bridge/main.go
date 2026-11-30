@@ -3064,6 +3064,7 @@ func main() {
 		case *events.Message:
 			// Process regular messages
 			handleMessage(client, messageStore, v, logger)
+			emitGatewayMessage(client, v)
 
 		case *events.UndecryptableMessage:
 			// The first (failed) delivery carries the original send-time. WhatsApp
@@ -3149,9 +3150,13 @@ func main() {
 
 		case *events.Connected:
 			logger.Infof("✓ Successfully connected to WhatsApp servers")
+			if client.Store.ID != nil {
+				emitGatewayEvent("connection.update", map[string]interface{}{"state": "open", "wuid": client.Store.ID.String()})
+			}
 
 		case *events.LoggedOut:
 			logger.Warnf("⚠️  Device logged out, please scan QR code to log in again")
+			emitGatewayEvent("connection.update", map[string]interface{}{"state": "close"})
 
 		case *events.Disconnected:
 			logger.Warnf("⚠️  Disconnected from WhatsApp servers, will attempt reconnection...")
