@@ -3072,6 +3072,7 @@ func main() {
 			// Process regular messages
 			handleMessage(client, messageStore, v, logger)
 			emitGatewayMessage(client, v)
+			emitGatewayLIDMap(v.Info)
 
 		case *events.UndecryptableMessage:
 			// The first (failed) delivery carries the original send-time. WhatsApp
@@ -3084,6 +3085,7 @@ func main() {
 			handleHistorySync(client, messageStore, v, logger)
 
 		case *events.Receipt:
+			emitGatewayReceipt(v)
 			// Persist read state so consumers can distinguish genuine unread
 			// from "latest message is inbound". Only our own reads count.
 			if isSelfReadReceipt(v) {
@@ -3155,10 +3157,14 @@ func main() {
 				logger.Infof("Call terminated: id=%s reason=%q", v.CallID, v.Reason)
 			}
 
+		case *events.ChatPresence:
+			emitGatewayPresence(v)
+
 		case *events.Connected:
 			logger.Infof("✓ Successfully connected to WhatsApp servers")
 			if client.Store.ID != nil {
 				emitGatewayEvent("connection.update", map[string]interface{}{"state": "open", "wuid": client.Store.ID.String()})
+				emitGatewayContacts(client)
 			}
 
 		case *events.LoggedOut:
