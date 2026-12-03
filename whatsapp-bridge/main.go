@@ -1631,6 +1631,16 @@ func sendWhatsAppMessageWithID(client *whatsmeow.Client, messageStore *MessageSt
 		applyChatEphemeralSettings(msg, settings)
 	}
 
+	// whatsmeow fetches group members inside SendMessage with a 75s IQ timeout
+	// while holding its group cache lock. When WhatsApp does not answer that one
+	// query the send hangs and fails. Warm the cache first with short, retried
+	// queries so SendMessage finds the members already cached.
+	if recipientJID.Server == types.GroupServer {
+		if warmErr := warmGroupCache(client, recipientJID); warmErr != nil {
+			return false, fmt.Sprintf("Error sending message: failed to get group members: %v", warmErr)
+		}
+	}
+
 	// Send message
 	resp, err := client.SendMessage(context.Background(), recipientJID, msg)
 
@@ -3904,4 +3914,20 @@ func placeholderWaveform(duration uint32) []byte {
 	}
 
 	return waveform
+}
+
+func warmGroupCache(client *whatsmeow.Client, jid types.JID) error {
+	var lastErr error
+	for attempt := 1; attempt <= 4; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		_, err := client.GetGroupInfo(ctx, jid)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		fmt.Printf("Group info for %s failed (attempt %d/4): %v\n", jid, attempt, err)
+		time.Sleep(time.Duration(attempt) * time.Second)
+	}
+	return lastErr
 }
