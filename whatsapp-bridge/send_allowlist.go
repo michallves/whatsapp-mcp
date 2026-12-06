@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Send allowlist: a hard, code-level lock for restricted bridge instances.
@@ -16,24 +18,72 @@ import (
 // other destination is refused with 403, and endpoints that could reach other
 // people (groups, contacts, profile) are disabled. Unset or empty means no
 // restriction, so existing instances keep behaving as before.
+//
+// WHATSAPP_SEND_ALLOWLIST_FILE optionally names a file with extra contacts
+// (one per line or comma separated). It only widens a restricted instance,
+// never turns the lock off, and is re-read when its modification time changes.
 
-var sendGuard = newSendGuardFromEnv(os.Getenv("WHATSAPP_SEND_ALLOWLIST"))
+var sendGuard = newSendGuardFromEnv(os.Getenv("WHATSAPP_SEND_ALLOWLIST")).withExtraFile(os.Getenv("WHATSAPP_SEND_ALLOWLIST_FILE"))
+
+const extraFileCheckEvery = 2 * time.Second
 
 type sendAllowlist struct {
 	users map[string]struct{}
+
+	extraPath string
+	mu        sync.Mutex
+	extra     map[string]struct{}
+	extraMod  time.Time
+	checkedAt time.Time
 }
 
-func newSendGuardFromEnv(raw string) *sendAllowlist {
+func parseGuardUsers(raw string) map[string]struct{} {
 	users := map[string]struct{}{}
-	for _, item := range strings.Split(raw, ",") {
+	for _, item := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
 		if u := normalizeGuardUser(item); u != "" {
 			users[u] = struct{}{}
 		}
 	}
+	return users
+}
+
+func newSendGuardFromEnv(raw string) *sendAllowlist {
+	users := parseGuardUsers(raw)
 	if len(users) == 0 {
 		return nil
 	}
 	return &sendAllowlist{users: users}
+}
+
+func (g *sendAllowlist) withExtraFile(path string) *sendAllowlist {
+	if g == nil {
+		return nil
+	}
+	g.extraPath = strings.TrimSpace(path)
+	return g
+}
+
+func (g *sendAllowlist) extraAllows(user string) bool {
+	if g.extraPath == "" {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	if now.Sub(g.checkedAt) >= extraFileCheckEvery || g.checkedAt.IsZero() {
+		g.checkedAt = now
+		info, err := os.Stat(g.extraPath)
+		switch {
+		case err != nil:
+			g.extra, g.extraMod = nil, time.Time{}
+		case !info.ModTime().Equal(g.extraMod):
+			if data, readErr := os.ReadFile(g.extraPath); readErr == nil {
+				g.extra, g.extraMod = parseGuardUsers(string(data)), info.ModTime()
+			}
+		}
+	}
+	_, ok := g.extra[user]
+	return ok
 }
 
 // normalizeGuardUser reduces "+55 85 9...", "5585...@s.whatsapp.net" and
@@ -67,8 +117,10 @@ func (g *sendAllowlist) allows(recipient string) bool {
 	if u == "" {
 		return false
 	}
-	_, ok := g.users[u]
-	return ok
+	if _, ok := g.users[u]; ok {
+		return true
+	}
+	return g.extraAllows(u)
 }
 
 var guardSendPaths = map[string]bool{
