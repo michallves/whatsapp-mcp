@@ -632,15 +632,22 @@ func isAnimatedSource(path string) bool {
 	return false
 }
 
-func stickerFFmpegArgs(in, out string, animated bool) []string {
+func stickerFFmpegArgs(in, out string, animated bool, quality int) []string {
 	scale := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,format=rgba,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=0x00000000", stickerSide, stickerSide, stickerSide, stickerSide)
-	args := []string{"-y", "-hide_banner", "-loglevel", "error", "-i", in}
+	args := []string{"-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-i", in}
 	if animated {
-		args = append(args, "-t", fmt.Sprint(maxStickerSeconds), "-vf", "fps=15,"+scale, "-loop", "0", "-an", "-c:v", "libwebp", "-q:v", "50", "-compression_level", "6")
+		args = append(args, "-t", fmt.Sprint(maxStickerSeconds), "-vf", "fps=12,"+scale, "-loop", "0", "-an", "-c:v", "libwebp", "-q:v", fmt.Sprint(quality), "-compression_level", "3")
 	} else {
-		args = append(args, "-vf", scale, "-frames:v", "1", "-c:v", "libwebp", "-q:v", "80")
+		args = append(args, "-vf", scale, "-frames:v", "1", "-c:v", "libwebp", "-q:v", fmt.Sprint(quality))
 	}
 	return append(args, out)
+}
+
+func stickerLimit(animated bool) int {
+	if animated {
+		return 500 * 1024
+	}
+	return 100 * 1024
 }
 
 func convertToSticker(path string) ([]byte, bool, error) {
@@ -651,23 +658,31 @@ func convertToSticker(path string) ([]byte, bool, error) {
 	}
 	out.Close()
 	defer os.Remove(out.Name())
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", stickerFFmpegArgs(path, out.Name(), animated)...)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return nil, false, fmt.Errorf("ffmpeg failed: %v: %s", err, strings.TrimSpace(string(output)))
+	var data []byte
+	for _, quality := range []int{80, 55, 30} {
+		if animated {
+			quality -= 20
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		output, runErr := exec.CommandContext(ctx, "ffmpeg", stickerFFmpegArgs(path, out.Name(), animated, quality)...).CombinedOutput()
+		cancel()
+		if runErr != nil {
+			return nil, false, fmt.Errorf("ffmpeg failed: %v: %s", runErr, strings.TrimSpace(string(output)))
+		}
+		if data, err = os.ReadFile(out.Name()); err != nil {
+			return nil, false, err
+		}
+		if len(data) <= stickerLimit(animated) {
+			return data, animated, nil
+		}
 	}
-	data, err := os.ReadFile(out.Name())
-	return data, animated, err
+	return nil, false, fmt.Errorf("sticker is %d KB even at low quality; WhatsApp accepts up to %d KB", len(data)/1024, stickerLimit(animated)/1024)
 }
 
 func buildSticker(client *whatsmeow.Client, path string) (*waE2E.Message, error) {
 	data, animated, err := convertToSticker(path)
 	if err != nil {
 		return nil, err
-	}
-	if len(data) > 1024*1024 {
-		return nil, fmt.Errorf("sticker is %d KB after conversion; WhatsApp accepts up to 1 MB", len(data)/1024)
 	}
 	up, err := client.Upload(context.Background(), data, whatsmeow.MediaImage)
 	if err != nil {
