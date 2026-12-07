@@ -2056,6 +2056,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 
 	// Skip if there's no content and no media
 	if content == "" && mediaType == "" {
+		logger.Debugf("Skipped message %s in %s without text or media (fields: %s)", msg.Info.ID, chatJID, messageFieldNames(msg.Message))
 		return
 	}
 
