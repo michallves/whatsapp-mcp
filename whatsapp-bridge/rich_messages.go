@@ -569,16 +569,12 @@ func buildPoll(client *whatsmeow.Client, req PollSendRequest) (*waE2E.Message, e
 	if req.AllowAddOption {
 		poll.AllowAddOption = proto.Bool(true)
 	}
-	msg := &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: random.Bytes(32)}}
-	switch {
-	case req.HideVoterNames || req.EndTime > 0 || req.AllowAddOption:
-		msg.PollCreationMessageV6 = poll
-	case selectable == 1:
-		msg.PollCreationMessageV3 = poll
-	default:
-		msg.PollCreationMessage = poll
-	}
-	return msg, nil
+	// Always the v1 field: whatsmeow only tags v1 polls as stanza type "poll"
+	// with the creation meta node, which group members' phones need to render it.
+	return &waE2E.Message{
+		PollCreationMessage: poll,
+		MessageContextInfo:  &waE2E.MessageContextInfo{MessageSecret: random.Bytes(32)},
+	}, nil
 }
 
 func vcardEscape(s string) string {

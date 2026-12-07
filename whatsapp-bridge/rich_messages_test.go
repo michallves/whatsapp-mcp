@@ -238,8 +238,8 @@ func TestDescribeRichMessage(t *testing.T) {
 
 func TestBuildPollVariants(t *testing.T) {
 	single, err := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}, SelectableCount: 1})
-	if err != nil || single.GetPollCreationMessageV3() == nil || len(single.GetMessageContextInfo().GetMessageSecret()) != 32 {
-		t.Fatalf("single choice should use V3 with a secret: %v", err)
+	if err != nil || single.GetPollCreationMessage().GetSelectableOptionsCount() != 1 || len(single.GetMessageContextInfo().GetMessageSecret()) != 32 {
+		t.Fatalf("single choice poll with a secret expected: %v", err)
 	}
 	multi, _ := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}})
 	if multi.GetPollCreationMessage() == nil {
@@ -247,7 +247,7 @@ func TestBuildPollVariants(t *testing.T) {
 	}
 	end := time.Now().Add(time.Hour).Unix()
 	rich, _ := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}, SelectableCount: 1, HideVoterNames: true, EndTime: end, AllowAddOption: true})
-	p := rich.GetPollCreationMessageV6()
+	p := rich.GetPollCreationMessage()
 	if p == nil || !p.GetHideParticipantName() || p.GetEndTime() != end || !p.GetAllowAddOption() {
 		t.Fatalf("rich poll fields missing: %v", p)
 	}
