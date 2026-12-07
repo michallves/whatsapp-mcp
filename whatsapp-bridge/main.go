@@ -295,6 +295,9 @@ func ensureMessageStoreSchema(db *sql.DB) error {
 	if err := ensureColumn(db, "messages", "quoted_message_id", "TEXT"); err != nil {
 		return fmt.Errorf("failed to ensure messages.quoted_message_id column: %w", err)
 	}
+	if err := ensureRichMessageSchema(db); err != nil {
+		return fmt.Errorf("failed to ensure poll and event tables: %w", err)
+	}
 	return nil
 }
 
@@ -1118,6 +1121,9 @@ func extractTextContent(msg *waProto.Message) string {
 	if t := extractContactCardText(msg); t != "" {
 		return t
 	}
+	if t := describeRichMessage(msg); t != "" {
+		return t
+	}
 	// WhatsApp Business templates arrive hydrated — body lives in
 	// HydratedTemplate.HydratedContentText. Without this branch every
 	// template-sent message (e.g. WABA Connect Hrms_* notifications)
@@ -1632,7 +1638,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	// queries so SendMessage finds the members already cached.
 	if recipientJID.Server == types.GroupServer {
 		if warmErr := warmGroupCache(client, recipientJID); warmErr != nil {
-			return false, fmt.Sprintf("Error sending message: failed to get group members: %v", warmErr)
+			return false, fmt.Sprintf("Error sending message: failed to get group members: %v", warmErr), ""
 		}
 	}
 
@@ -1999,6 +2005,10 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	// Status updates are stored but never forwarded or auto-downloaded.
 	isStatus := msg.Info.Chat == types.StatusBroadcastJID
 	shouldForward := !isStatus && webhooksEnabled() && (forwardSelfMessages || !msg.Info.IsFromMe)
+
+	if handleRichMessage(client, messageStore, msg, chatJID, sender, msgTimestamp, logger) {
+		return
+	}
 
 	// Reactions arrive as their own message stanza rather than message content.
 	// Persist them in the messages table as media_type="reaction", with the
@@ -2420,6 +2430,9 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 
 	// Groups and communities: create, members, settings, photo (see group_manage.go)
 	registerGroupManageEndpoint(mux, auth, client, allowedMediaRoots)
+
+	// Polls, contact cards, stickers, events and Pix (see rich_messages.go)
+	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {
