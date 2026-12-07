@@ -235,3 +235,55 @@ func TestDescribeRichMessage(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestBuildPollVariants(t *testing.T) {
+	single, err := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}, SelectableCount: 1})
+	if err != nil || single.GetPollCreationMessageV3() == nil || len(single.GetMessageContextInfo().GetMessageSecret()) != 32 {
+		t.Fatalf("single choice should use V3 with a secret: %v", err)
+	}
+	multi, _ := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}})
+	if multi.GetPollCreationMessage() == nil {
+		t.Fatal("multiple choice should use V1")
+	}
+	end := time.Now().Add(time.Hour).Unix()
+	rich, _ := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}, SelectableCount: 1, HideVoterNames: true, EndTime: end, AllowAddOption: true})
+	p := rich.GetPollCreationMessageV6()
+	if p == nil || !p.GetHideParticipantName() || p.GetEndTime() != end || !p.GetAllowAddOption() {
+		t.Fatalf("rich poll fields missing: %v", p)
+	}
+	if !strings.Contains(describePoll(p), "votos anônimos") {
+		t.Fatalf("description: %s", describePoll(p))
+	}
+	if _, err := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}, EndTime: 10}); err == nil {
+		t.Fatal("past end_time must fail")
+	}
+	if _, err := buildPoll(nil, PollSendRequest{Name: "Q", Options: []string{"A", "B"}, SelectableCount: 3}); err == nil {
+		t.Fatal("selectable above options must fail")
+	}
+}
+
+func TestAddPollOption(t *testing.T) {
+	store := newRichStore(t)
+	poll := &waE2E.PollCreationMessage{Name: proto.String("Q"), Options: []*waE2E.PollCreationMessage_Option{{OptionName: proto.String("A")}, {OptionName: proto.String("B")}}}
+	_ = store.SavePoll("P2", "1@g.us", "me", poll, time.Now())
+	_ = store.AddPollOption("P2", "C")
+	_ = store.AddPollOption("P2", "A")
+	opts, _ := store.pollOptions("P2")
+	if strings.Join(opts, ",") != "A,B,C" {
+		t.Fatalf("got %v", opts)
+	}
+}
+
+func TestEventReminderAndCall(t *testing.T) {
+	msg, err := buildEvent(EventSendRequest{Name: "Call", StartTime: 100, ScheduleCall: true, ReminderMinutes: 15, ExtraGuestsAllowed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := msg.GetEventMessage()
+	if !ev.GetIsScheduleCall() || !ev.GetHasReminder() || ev.GetReminderOffsetSec() != 900 || !ev.GetExtraGuestsAllowed() {
+		t.Fatalf("bad event %v", ev)
+	}
+	if _, err := buildEvent(EventSendRequest{Name: "x", StartTime: 1, ReminderMinutes: -1}); err == nil {
+		t.Fatal("negative reminder must fail")
+	}
+}

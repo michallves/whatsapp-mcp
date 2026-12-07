@@ -38,7 +38,15 @@ def test_poll_single_choice_by_default(monkeypatch):
     assert calls == [
         (
             "send-poll",
-            {"recipient": "5585999990000", "name": "Qual dia?", "options": ["Seg", "Ter"], "selectable_count": 1},
+            {
+                "recipient": "5585999990000",
+                "name": "Qual dia?",
+                "options": ["Seg", "Ter"],
+                "selectable_count": 1,
+                "hide_voter_names": False,
+                "end_time": 0,
+                "allow_add_option": False,
+            },
         )
     ]
 
@@ -47,6 +55,28 @@ def test_poll_multiple_choice(monkeypatch):
     calls = _fake_bridge(monkeypatch)
     rich_messages.send_poll("1@g.us", "Cores", ["A", "B", "C"], allow_multiple=True)
     assert calls[0][1]["selectable_count"] == 0
+
+
+def test_poll_app_options(monkeypatch):
+    calls = _fake_bridge(monkeypatch)
+    rich_messages.send_poll(
+        "1@g.us", "Q", ["A", "B"], hide_voter_names=True, end_time="2026-12-20T19:30", allow_add_option=True
+    )
+    payload = calls[0][1]
+    assert payload["hide_voter_names"] and payload["allow_add_option"] and payload["end_time"] == 1797795000
+
+
+def test_poll_bad_deadline_is_not_sent(monkeypatch):
+    calls = _fake_bridge(monkeypatch)
+    assert rich_messages.send_poll("1@g.us", "Q", ["A", "B"], end_time="sexta")["success"] is False
+    assert calls == []
+
+
+def test_event_call_and_reminder(monkeypatch):
+    calls = _fake_bridge(monkeypatch)
+    rich_messages.send_event("1@g.us", "Call", "1797795000", call_type="Video", schedule_call=True, reminder_minutes=30)
+    payload = calls[0][1]
+    assert payload["call_type"] == "video" and payload["schedule_call"] and payload["reminder_minutes"] == 30
 
 
 def test_poll_requires_question(monkeypatch):

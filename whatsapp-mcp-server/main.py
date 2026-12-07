@@ -458,19 +458,33 @@ def edit_message(recipient: str, message_id: str, text: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def send_poll(recipient: str, question: str, options: list[str], allow_multiple: bool = False) -> dict[str, Any]:
-    """Create a WhatsApp poll (enquete) in a chat or group.
+def send_poll(
+    recipient: str,
+    question: str,
+    options: list[str],
+    allow_multiple: bool = False,
+    hide_voter_names: bool = False,
+    end_time: str = "",
+    allow_add_option: bool = False,
+) -> dict[str, Any]:
+    """Create a WhatsApp poll (enquete) in a chat or group, with the same options as the app.
 
     Args:
         recipient: Phone number with country code (no +) or a JID (person or group@g.us)
         question: The poll question
         options: 2 to 12 distinct answer options
-        allow_multiple: False = single choice (each person picks one); True = multiple choice
+        allow_multiple: "Permitir várias respostas". False = each person picks one option
+        hide_voter_names: "Ocultar nomes dos votantes" (anonymous votes)
+        end_time: "Definir prazo": when voting closes, ISO 8601 like "2026-12-20T18:00"
+                  (no offset = WHATSAPP_TIMEZONE or the server time) or unix seconds. Empty = no deadline
+        allow_add_option: Let participants add their own options
 
     Returns:
         {success, message, id}. Keep the id to read the votes with get_poll_results.
     """
-    return rich_messages.send_poll(recipient, question, options, allow_multiple)
+    return rich_messages.send_poll(
+        recipient, question, options, allow_multiple, hide_voter_names, end_time, allow_add_option
+    )
 
 
 @mcp.tool()
@@ -533,8 +547,14 @@ def send_event(
     longitude: float | None = None,
     join_link: str = "",
     allow_extra_guests: bool = False,
+    call_type: str = "",
+    schedule_call: bool = False,
+    reminder_minutes: int = 0,
 ) -> dict[str, Any]:
     """Create a WhatsApp event (Evento) that people can answer with Going / Maybe / Not going.
+
+    Same fields as the event form in the app: name, description, start, optional end,
+    optional place, optional WhatsApp call link (voice or video), +1 guests and reminder.
 
     Args:
         recipient: Group JID (id@g.us) or a person (phone with country code or JID)
@@ -547,8 +567,13 @@ def send_event(
         location_address: Optional address
         latitude: Optional latitude of the place (with longitude)
         longitude: Optional longitude of the place
-        join_link: Optional call or meeting link
-        allow_extra_guests: Let people say they bring extra guests
+        join_link: Optional link of an existing call or meeting (Meet, Zoom, a WhatsApp call link...)
+        allow_extra_guests: "Permitir acompanhantes": people can say they bring extra guests
+        call_type: "voice" or "video" creates a new WhatsApp call link for the event
+                   (the "Link de chamada do WhatsApp" option). Ignored when join_link is given
+        schedule_call: Send it as a scheduled call ("Agendar ligação") instead of a regular event;
+                       needs call_type or join_link
+        reminder_minutes: Remind participants this many minutes before the start (0 = no reminder)
 
     Returns:
         {success, message, id}. Keep the id to read the answers with get_event_responses.
@@ -565,6 +590,9 @@ def send_event(
         longitude,
         join_link,
         allow_extra_guests,
+        call_type,
+        schedule_call,
+        reminder_minutes,
     )
 
 
