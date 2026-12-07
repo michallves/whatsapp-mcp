@@ -411,8 +411,12 @@ func handleRichMessage(client *whatsmeow.Client, store *MessageStore, msg *event
 			logger.Warnf("Poll vote for unknown poll %s: %v", pollID, err)
 			return true
 		}
-		if err := store.SavePollVote(pollID, sender, matchPollHashes(options, vote.GetSelectedOptions()), at); err != nil {
+		chosen := matchPollHashes(options, vote.GetSelectedOptions())
+		if err := store.SavePollVote(pollID, sender, chosen, at); err != nil {
 			logger.Warnf("Failed to store poll vote on %s: %v", pollID, err)
+		}
+		if richShouldForward(msg) {
+			SendPollVoteWebhook(sender, chatJID, msg.Info.IsFromMe, msg.Info.ID, pollID, chosen)
 		}
 		return true
 	}
@@ -445,8 +449,12 @@ func handleRichMessage(client *whatsmeow.Client, store *MessageStore, msg *event
 			logger.Warnf("Failed to decrypt event response on %s: %v", eventID, err)
 			return true
 		}
-		if err := store.SaveEventResponse(eventID, sender, eventResponseLabel(resp.GetResponse()), resp.GetExtraGuestCount(), at); err != nil {
+		label := eventResponseLabel(resp.GetResponse())
+		if err := store.SaveEventResponse(eventID, sender, label, resp.GetExtraGuestCount(), at); err != nil {
 			logger.Warnf("Failed to store event response on %s: %v", eventID, err)
+		}
+		if richShouldForward(msg) {
+			SendEventResponseWebhook(sender, chatJID, msg.Info.IsFromMe, msg.Info.ID, eventID, label, resp.GetExtraGuestCount())
 		}
 		return true
 	}
@@ -1241,4 +1249,8 @@ func messageFieldNames(msg *waE2E.Message) string {
 		return true
 	})
 	return strings.Join(names, ",")
+}
+
+func richShouldForward(msg *events.Message) bool {
+	return msg.Info.Chat != types.StatusBroadcastJID && webhooksEnabled() && (forwardSelfMessages || !msg.Info.IsFromMe)
 }
