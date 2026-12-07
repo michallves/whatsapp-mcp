@@ -582,7 +582,10 @@ def send_event(
         location_address: Optional address
         latitude: Optional latitude of the place (with longitude)
         longitude: Optional longitude of the place
-        join_link: Optional link of an existing call or meeting (Meet, Zoom, a WhatsApp call link...)
+        join_link: Optional link of an existing call or meeting. A WhatsApp call link
+                   (https://call.whatsapp.com/...) becomes the event's call button; any other
+                   link (Meet, Zoom...) is added to the description, since the event card only
+                   accepts WhatsApp call links
         allow_extra_guests: "Permitir acompanhantes": people can say they bring extra guests
         call_type: "voice" or "video" creates a new WhatsApp call link for the event
                    (the "Link de chamada do WhatsApp" option). Ignored when join_link is given
