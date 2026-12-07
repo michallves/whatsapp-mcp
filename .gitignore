@@ -54,3 +54,9 @@ build/
 .coverage
 htmlcov/
 /store
+
+# Ruflo local secrets and runtime data
+.env.*.local
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/

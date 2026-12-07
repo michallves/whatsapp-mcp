@@ -25,6 +25,7 @@ import (
 	"go.mau.fi/whatsmeow/util/hkdfutil"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
@@ -1228,4 +1229,16 @@ func createCallLink(client *whatsmeow.Client, callType string, startTime int64) 
 		internals.CancelResponse(id, ch)
 		return "", fmt.Errorf("WhatsApp did not answer the call link request")
 	}
+}
+
+func messageFieldNames(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	names := []string{}
+	msg.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		names = append(names, string(fd.Name()))
+		return true
+	})
+	return strings.Join(names, ",")
 }
