@@ -512,7 +512,7 @@ def send_contact(recipient: str, contacts: list[dict[str, str]]) -> dict[str, An
     return rich_messages.send_contacts(recipient, contacts)
 
 
-@threaded_tool()
+@mcp.tool()
 def send_sticker(
     recipient: str,
     media_path: str | None = None,
