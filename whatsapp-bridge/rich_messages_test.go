@@ -287,3 +287,18 @@ func TestEventReminderAndCall(t *testing.T) {
 		t.Fatal("negative reminder must fail")
 	}
 }
+
+func TestEventExternalLinkGoesToDescription(t *testing.T) {
+	msg, err := buildEvent(EventSendRequest{Name: "Reunião", StartTime: 100, Description: "Pauta", JoinLink: "https://meet.google.com/abc-defg-hij"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := msg.GetEventMessage()
+	if ev.GetJoinLink() != "" || ev.GetDescription() != "Pauta\n\nhttps://meet.google.com/abc-defg-hij" {
+		t.Fatalf("got link %q description %q", ev.GetJoinLink(), ev.GetDescription())
+	}
+	wa, _ := buildEvent(EventSendRequest{Name: "Call", StartTime: 100, JoinLink: "https://call.whatsapp.com/video/TOKEN"})
+	if wa.GetEventMessage().GetJoinLink() != "https://call.whatsapp.com/video/TOKEN" {
+		t.Fatal("whatsapp call link must stay in joinLink")
+	}
+}
