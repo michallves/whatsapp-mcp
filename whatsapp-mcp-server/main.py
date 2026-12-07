@@ -11,6 +11,7 @@ from mcp.server.fastmcp import FastMCP, Image
 from pydantic import Field
 
 import media_preview
+import rich_messages
 import transcription
 import video
 from mcp_config import resolve_host, resolve_port, resolve_transport
@@ -469,6 +470,164 @@ def edit_message(recipient: str, message_id: str, text: str) -> dict[str, Any]:
     """
     success, status_message = whatsapp_edit_message(recipient, message_id, text)
     return {"success": success, "message": status_message}
+
+
+@mcp.tool()
+def send_poll(recipient: str, question: str, options: list[str], allow_multiple: bool = False) -> dict[str, Any]:
+    """Create a WhatsApp poll (enquete) in a chat or group.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        question: The poll question
+        options: 2 to 12 distinct answer options
+        allow_multiple: False = single choice (each person picks one); True = multiple choice
+
+    Returns:
+        {success, message, id}. Keep the id to read the votes with get_poll_results.
+    """
+    return rich_messages.send_poll(recipient, question, options, allow_multiple)
+
+
+@mcp.tool()
+def get_poll_results(message_id: str) -> dict[str, Any]:
+    """Read the votes of a poll: each option with its vote count and who voted.
+
+    Works for polls sent by this account and polls received in any chat while the bridge
+    was running with poll support. A person who changes the vote counts only with the latest.
+
+    Args:
+        message_id: ID of the poll message (from send_poll or list_messages)
+    """
+    return rich_messages.poll_results(message_id)
+
+
+@mcp.tool()
+def send_contact(recipient: str, contacts: list[dict[str, str]]) -> dict[str, Any]:
+    """Share one or more contact cards (vCard), like the Contact option in WhatsApp.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        contacts: List of {"name": ..., "phone": ...} with optional "organization" and "email".
+                  The phone needs the country code (e.g. "5585999990000").
+    """
+    return rich_messages.send_contacts(recipient, contacts)
+
+
+@threaded_tool()
+def send_sticker(
+    recipient: str,
+    media_path: str | None = None,
+    image_base64: str | None = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    """Send an image or short animation as a WhatsApp sticker (figurinha).
+
+    The bridge converts it to a 512x512 WebP sticker, keeping transparency and padding the
+    image to a square. A gif, mp4, webm or mov becomes an animated sticker (first 6 seconds).
+    Pass exactly one source.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        media_path: Path on the machine running this server (png, jpeg, webp, gif, mp4, webm or mov, up to 15 MB)
+        image_base64: Image bytes, base64-encoded (png, jpeg, webp or gif)
+        image_url: Public https URL of a png, jpeg, webp or gif (up to 5 MB)
+    """
+    return rich_messages.send_sticker(recipient, media_path, image_base64, image_url)
+
+
+@mcp.tool()
+def send_event(
+    recipient: str,
+    name: str,
+    start_time: str,
+    end_time: str = "",
+    description: str = "",
+    location_name: str = "",
+    location_address: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    join_link: str = "",
+    allow_extra_guests: bool = False,
+) -> dict[str, Any]:
+    """Create a WhatsApp event (Evento) that people can answer with Going / Maybe / Not going.
+
+    Args:
+        recipient: Group JID (id@g.us) or a person (phone with country code or JID)
+        name: Event title
+        start_time: ISO 8601 like "2026-12-20T19:30" (no offset = WHATSAPP_TIMEZONE or the server time)
+                    or unix seconds
+        end_time: Optional end, same format
+        description: Optional details
+        location_name: Optional place name
+        location_address: Optional address
+        latitude: Optional latitude of the place (with longitude)
+        longitude: Optional longitude of the place
+        join_link: Optional call or meeting link
+        allow_extra_guests: Let people say they bring extra guests
+
+    Returns:
+        {success, message, id}. Keep the id to read the answers with get_event_responses.
+    """
+    return rich_messages.send_event(
+        recipient,
+        name,
+        start_time,
+        end_time,
+        description,
+        location_name,
+        location_address,
+        latitude,
+        longitude,
+        join_link,
+        allow_extra_guests,
+    )
+
+
+@mcp.tool()
+def get_event_responses(message_id: str) -> dict[str, Any]:
+    """Read who answered an event: going, maybe and not_going, plus extra guests.
+
+    Args:
+        message_id: ID of the event message (from send_event or list_messages)
+    """
+    return rich_messages.event_responses(message_id)
+
+
+@mcp.tool()
+def send_pix(
+    recipient: str,
+    key: str,
+    key_type: str,
+    merchant_name: str,
+    amount: float | None = None,
+    description: str = "",
+    city: str = "",
+    txid: str = "",
+    mode: str = "card",
+) -> dict[str, Any]:
+    """Send a Pix payment request: the key, the receiver and, optionally, the amount.
+
+    mode:
+      - "card": the WhatsApp Pix card with the "Copiar chave Pix" button (default)
+      - "text": a plain text message with the key and, when city is given, the
+                "Pix copia e cola" code (works on every WhatsApp version)
+      - "both": the card followed by the copia e cola code in a separate message
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        key: The Pix key (CPF, CNPJ, e-mail, phone as +5585..., or random key)
+        key_type: CPF, CNPJ, EMAIL, PHONE or EVP (random key)
+        merchant_name: Name of who receives the money
+        amount: Optional amount in reais (e.g. 19.90)
+        description: Optional text such as "Pedido 123"
+        city: City of who receives; required to build the copia e cola code
+        txid: Optional identifier written into the copia e cola code (letters and digits, up to 25)
+        mode: card, text or both
+
+    Returns:
+        {success, message, id, ids, br_code}. br_code is the copia e cola code when city was given.
+    """
+    return rich_messages.send_pix(recipient, key, key_type, merchant_name, amount, description, city, txid, mode)
 
 
 @mcp.tool()
