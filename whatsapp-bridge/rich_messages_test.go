@@ -155,11 +155,11 @@ func TestBuildEvent(t *testing.T) {
 }
 
 func TestStickerArgs(t *testing.T) {
-	static := strings.Join(stickerFFmpegArgs("in.png", "out.webp", false), " ")
+	static := strings.Join(stickerFFmpegArgs("in.png", "out.webp", false, 80), " ")
 	if !strings.Contains(static, "-frames:v 1") || !strings.Contains(static, "libwebp") {
 		t.Fatalf("static args %s", static)
 	}
-	animated := strings.Join(stickerFFmpegArgs("in.gif", "out.webp", true), " ")
+	animated := strings.Join(stickerFFmpegArgs("in.gif", "out.webp", true, 60), " ")
 	if !strings.Contains(animated, "-loop 0") || !isAnimatedSource("a.MP4") || isAnimatedSource("a.png") {
 		t.Fatalf("animated args %s", animated)
 	}
