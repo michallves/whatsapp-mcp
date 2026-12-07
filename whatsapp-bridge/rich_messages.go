@@ -725,14 +725,24 @@ func buildEvent(req EventSendRequest) (*waE2E.Message, error) {
 		ExtraGuestsAllowed: proto.Bool(req.ExtraGuestsAllowed),
 		IsCanceled:         proto.Bool(req.Canceled),
 	}
-	if d := strings.TrimSpace(req.Description); d != "" {
-		ev.Description = proto.String(d)
+	description := strings.TrimSpace(req.Description)
+	joinLink := strings.TrimSpace(req.JoinLink)
+	if joinLink != "" && !isWhatsAppCallLink(joinLink) {
+		// The event card only understands WhatsApp call links in joinLink; any other
+		// link there keeps the event from rendering, so it goes in the description.
+		if !strings.Contains(description, joinLink) {
+			description = strings.TrimSpace(description + "\n\n" + joinLink)
+		}
+		joinLink = ""
+	}
+	if description != "" {
+		ev.Description = proto.String(description)
 	}
 	if req.EndTime > 0 {
 		ev.EndTime = proto.Int64(req.EndTime)
 	}
-	if req.JoinLink != "" {
-		ev.JoinLink = proto.String(req.JoinLink)
+	if joinLink != "" {
+		ev.JoinLink = proto.String(joinLink)
 	}
 	if req.ScheduleCall {
 		ev.IsScheduleCall = proto.Bool(true)
@@ -983,7 +993,7 @@ func registerRichMessageEndpoints(mux *http.ServeMux, auth func(http.HandlerFunc
 			writeJSON(w, http.StatusBadRequest, richSendResult{Message: "call_type must be voice, video or empty"})
 			return
 		}
-		if req.ScheduleCall && req.CallType == "" && req.JoinLink == "" {
+		if req.ScheduleCall && req.CallType == "" && !isWhatsAppCallLink(req.JoinLink) {
 			writeJSON(w, http.StatusBadRequest, richSendResult{Message: "schedule_call needs call_type (voice or video)"})
 			return
 		}
@@ -992,7 +1002,7 @@ func registerRichMessageEndpoints(mux *http.ServeMux, auth func(http.HandlerFunc
 			writeJSON(w, http.StatusBadRequest, richSendResult{Message: err.Error()})
 			return
 		}
-		if req.CallType != "" && req.JoinLink == "" {
+		if req.CallType != "" && msg.GetEventMessage().GetJoinLink() == "" {
 			if !sendGuard.allows(req.Recipient) {
 				writeJSON(w, http.StatusForbidden, richSendResult{Message: "recipient not in send allowlist"})
 				return
@@ -1249,4 +1259,8 @@ func messageFieldNames(msg *waE2E.Message) string {
 
 func richShouldForward(msg *events.Message) bool {
 	return msg.Info.Chat != types.StatusBroadcastJID && webhooksEnabled() && (forwardSelfMessages || !msg.Info.IsFromMe)
+}
+
+func isWhatsAppCallLink(link string) bool {
+	return strings.HasPrefix(strings.TrimSpace(link), "https://call.whatsapp.com/")
 }
