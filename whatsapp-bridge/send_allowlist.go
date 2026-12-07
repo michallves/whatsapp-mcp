@@ -78,6 +78,13 @@ var guardSendPaths = map[string]bool{
 	"/api/interactive-reply": true,
 	"/api/delete-message":    true,
 	"/api/edit-message":      true,
+	"/api/send-poll":         true,
+	"/api/send-contact":      true,
+	"/api/send-sticker":      true,
+	"/api/send-event":        true,
+	"/api/send-pix":          true,
+	"/api/poll-results":      true,
+	"/api/event-responses":   true,
 }
 
 var guardPassPaths = map[string]bool{
