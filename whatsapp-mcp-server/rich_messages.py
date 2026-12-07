@@ -53,14 +53,29 @@ def _get(endpoint: str, params: dict[str, str]) -> dict[str, Any]:
     return body
 
 
-def send_poll(recipient: str, question: str, options: list[str], allow_multiple: bool = False) -> dict[str, Any]:
+def send_poll(
+    recipient: str,
+    question: str,
+    options: list[str],
+    allow_multiple: bool = False,
+    hide_voter_names: bool = False,
+    end_time: str = "",
+    allow_add_option: bool = False,
+) -> dict[str, Any]:
     if not recipient or not question.strip():
         return _error("recipient and question are required")
+    try:
+        end = parse_time(end_time, "end_time") if end_time else 0
+    except ValueError as e:
+        return _error(str(e))
     payload = {
         "recipient": recipient,
         "name": question.strip(),
         "options": [o.strip() for o in options or [] if o and o.strip()],
         "selectable_count": 0 if allow_multiple else 1,
+        "hide_voter_names": hide_voter_names,
+        "end_time": end,
+        "allow_add_option": allow_add_option,
     }
     return _post("send-poll", payload)
 
@@ -204,6 +219,9 @@ def send_event(
     longitude: float | None = None,
     join_link: str = "",
     allow_extra_guests: bool = False,
+    call_type: str = "",
+    schedule_call: bool = False,
+    reminder_minutes: int = 0,
 ) -> dict[str, Any]:
     if not recipient or not name.strip():
         return _error("recipient and name are required")
@@ -222,6 +240,9 @@ def send_event(
         "location_address": location_address,
         "join_link": join_link,
         "extra_guests_allowed": allow_extra_guests,
+        "call_type": (call_type or "").strip().lower(),
+        "schedule_call": schedule_call,
+        "reminder_minutes": reminder_minutes,
     }
     if latitude is not None and longitude is not None:
         payload["latitude"], payload["longitude"] = latitude, longitude

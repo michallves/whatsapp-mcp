@@ -38,6 +38,9 @@ type PollSendRequest struct {
 	Name            string   `json:"name"`
 	Options         []string `json:"options"`
 	SelectableCount int      `json:"selectable_count"`
+	HideVoterNames  bool     `json:"hide_voter_names,omitempty"`
+	EndTime         int64    `json:"end_time,omitempty"`
+	AllowAddOption  bool     `json:"allow_add_option,omitempty"`
 }
 
 type ContactCard struct {
@@ -69,6 +72,9 @@ type EventSendRequest struct {
 	Longitude          float64 `json:"longitude,omitempty"`
 	JoinLink           string  `json:"join_link,omitempty"`
 	ExtraGuestsAllowed bool    `json:"extra_guests_allowed,omitempty"`
+	CallType           string  `json:"call_type,omitempty"`
+	ScheduleCall       bool    `json:"schedule_call,omitempty"`
+	ReminderMinutes    int64   `json:"reminder_minutes,omitempty"`
 	Canceled           bool    `json:"canceled,omitempty"`
 }
 
@@ -101,6 +107,9 @@ func ensureRichMessageSchema(db *sql.DB) error {
 			name TEXT NOT NULL,
 			options TEXT NOT NULL,
 			selectable_count INTEGER NOT NULL DEFAULT 0,
+			hide_voter_names INTEGER NOT NULL DEFAULT 0,
+			end_time INTEGER NOT NULL DEFAULT 0,
+			allow_add_option INTEGER NOT NULL DEFAULT 0,
 			created_at TIMESTAMP
 		);
 		CREATE TABLE IF NOT EXISTS poll_votes (
@@ -163,7 +172,17 @@ func describePoll(poll *waE2E.PollCreationMessage) string {
 	if poll.GetSelectableOptionsCount() != 1 {
 		kind = "várias escolhas"
 	}
-	lines := []string{fmt.Sprintf("[Enquete, %s] %s", kind, poll.GetName())}
+	extras := []string{kind}
+	if poll.GetHideParticipantName() {
+		extras = append(extras, "votos anônimos")
+	}
+	if poll.GetAllowAddOption() {
+		extras = append(extras, "todos podem adicionar opções")
+	}
+	if poll.GetEndTime() > 0 {
+		extras = append(extras, "encerra "+time.Unix(poll.GetEndTime(), 0).Format("02/01/2006 15:04 MST"))
+	}
+	lines := []string{fmt.Sprintf("[Enquete, %s] %s", strings.Join(extras, ", "), poll.GetName())}
 	for i, name := range pollOptionNames(poll) {
 		lines = append(lines, fmt.Sprintf("%d. %s", i+1, name))
 	}
@@ -187,7 +206,13 @@ func describeEvent(ev *waE2E.EventMessage) string {
 		lines = append(lines, "Onde: "+loc)
 	}
 	if ev.GetJoinLink() != "" {
-		lines = append(lines, "Link: "+ev.GetJoinLink())
+		lines = append(lines, "Link da chamada: "+ev.GetJoinLink())
+	}
+	if ev.GetHasReminder() {
+		lines = append(lines, fmt.Sprintf("Lembrete: %d min antes", ev.GetReminderOffsetSec()/60))
+	}
+	if ev.GetExtraGuestsAllowed() {
+		lines = append(lines, "Aceita acompanhantes")
 	}
 	if d := strings.TrimSpace(ev.GetDescription()); d != "" {
 		lines = append(lines, d)
@@ -220,8 +245,27 @@ func describeRichMessage(msg *waE2E.Message) string {
 
 func (store *MessageStore) SavePoll(id, chatJID, creator string, poll *waE2E.PollCreationMessage, at time.Time) error {
 	options, _ := json.Marshal(pollOptionNames(poll))
-	_, err := store.db.Exec(`INSERT OR REPLACE INTO polls (message_id, chat_jid, creator, name, options, selectable_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, chatJID, creator, poll.GetName(), string(options), poll.GetSelectableOptionsCount(), at)
+	_, err := store.db.Exec(`INSERT OR REPLACE INTO polls (message_id, chat_jid, creator, name, options, selectable_count, hide_voter_names, end_time, allow_add_option, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, chatJID, creator, poll.GetName(), string(options), poll.GetSelectableOptionsCount(), poll.GetHideParticipantName(), poll.GetEndTime(), poll.GetAllowAddOption(), at)
+	return err
+}
+
+func (store *MessageStore) AddPollOption(pollID, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	options, err := store.pollOptions(pollID)
+	if err != nil {
+		return err
+	}
+	for _, o := range options {
+		if o == name {
+			return nil
+		}
+	}
+	raw, _ := json.Marshal(append(options, name))
+	_, err = store.db.Exec(`UPDATE polls SET options = ? WHERE message_id = ?`, string(raw), pollID)
 	return err
 }
 
@@ -371,6 +415,28 @@ func handleRichMessage(client *whatsmeow.Client, store *MessageStore, msg *event
 		}
 		return true
 	}
+	if add := msg.Message.GetPollAddOptionMessage(); add != nil {
+		recordAddedOption(store, add, logger)
+		return true
+	}
+	if secret := msg.Message.GetSecretEncryptedMessage(); secret != nil && secret.GetSecretEncType() == waE2E.SecretEncryptedMessage_POLL_ADD_OPTION {
+		inner, err := client.DecryptSecretEncryptedMessage(ctx, msg)
+		if err != nil {
+			logger.Warnf("Failed to decrypt added poll option: %v", err)
+			return true
+		}
+		if add := inner.GetPollAddOptionMessage(); add != nil {
+			recordAddedOption(store, add, logger)
+		} else if poll := pollFromMessage(inner); poll != nil {
+			pollID := secret.GetTargetMessageKey().GetID()
+			for _, o := range poll.GetOptions() {
+				if err := store.AddPollOption(pollID, o.GetOptionName()); err != nil {
+					logger.Warnf("Failed to add option to poll %s: %v", pollID, err)
+				}
+			}
+		}
+		return true
+	}
 	if enc := msg.Message.GetEncEventResponseMessage(); enc != nil {
 		eventID := enc.GetEventCreationMessageKey().GetID()
 		resp, err := decryptEventResponse(ctx, client, msg)
@@ -384,6 +450,13 @@ func handleRichMessage(client *whatsmeow.Client, store *MessageStore, msg *event
 		return true
 	}
 	return false
+}
+
+func recordAddedOption(store *MessageStore, add *waE2E.PollAddOptionMessage, logger waLog.Logger) {
+	pollID := add.GetPollCreationMessageKey().GetID()
+	if err := store.AddPollOption(pollID, add.GetAddOption().GetOptionName()); err != nil {
+		logger.Warnf("Failed to add option to poll %s: %v", pollID, err)
+	}
 }
 
 type sentRich struct {
@@ -468,7 +541,35 @@ func buildPoll(client *whatsmeow.Client, req PollSendRequest) (*waE2E.Message, e
 	if selectable < 0 || selectable > len(options) {
 		return nil, fmt.Errorf("selectable_count must be between 0 (any number) and %d", len(options))
 	}
-	return client.BuildPollCreation(name, options, selectable), nil
+	if req.EndTime != 0 && req.EndTime <= time.Now().Unix() {
+		return nil, fmt.Errorf("end_time must be in the future")
+	}
+	poll := &waE2E.PollCreationMessage{
+		Name:                   proto.String(name),
+		SelectableOptionsCount: proto.Uint32(uint32(selectable)),
+	}
+	for _, o := range options {
+		poll.Options = append(poll.Options, &waE2E.PollCreationMessage_Option{OptionName: proto.String(o)})
+	}
+	if req.HideVoterNames {
+		poll.HideParticipantName = proto.Bool(true)
+	}
+	if req.EndTime > 0 {
+		poll.EndTime = proto.Int64(req.EndTime)
+	}
+	if req.AllowAddOption {
+		poll.AllowAddOption = proto.Bool(true)
+	}
+	msg := &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: random.Bytes(32)}}
+	switch {
+	case req.HideVoterNames || req.EndTime > 0 || req.AllowAddOption:
+		msg.PollCreationMessageV6 = poll
+	case selectable == 1:
+		msg.PollCreationMessageV3 = poll
+	default:
+		msg.PollCreationMessage = poll
+	}
+	return msg, nil
 }
 
 func vcardEscape(s string) string {
@@ -612,6 +713,16 @@ func buildEvent(req EventSendRequest) (*waE2E.Message, error) {
 	}
 	if req.JoinLink != "" {
 		ev.JoinLink = proto.String(req.JoinLink)
+	}
+	if req.ScheduleCall {
+		ev.IsScheduleCall = proto.Bool(true)
+	}
+	if req.ReminderMinutes < 0 {
+		return nil, fmt.Errorf("reminder_minutes cannot be negative")
+	}
+	if req.ReminderMinutes > 0 {
+		ev.HasReminder = proto.Bool(true)
+		ev.ReminderOffsetSec = proto.Int64(req.ReminderMinutes * 60)
 	}
 	if req.LocationName != "" || req.LocationAddress != "" || req.Latitude != 0 || req.Longitude != 0 {
 		ev.Location = &waE2E.LocationMessage{
@@ -794,7 +905,7 @@ func registerRichMessageEndpoints(mux *http.ServeMux, auth func(http.HandlerFunc
 			writeJSON(w, http.StatusBadRequest, richSendResult{Message: err.Error()})
 			return
 		}
-		poll := msg.GetPollCreationMessage()
+		poll := pollFromMessage(msg)
 		sent, err := sendRichMessage(client, store, req.Recipient, msg, describePoll(poll), "poll")
 		if err == nil && store != nil {
 			if saveErr := store.SavePoll(sent.id, sent.chatJID, client.Store.ID.User, poll, time.Now()); saveErr != nil {
@@ -846,10 +957,32 @@ func registerRichMessageEndpoints(mux *http.ServeMux, auth func(http.HandlerFunc
 		if !decodeJSON(w, r, &req) {
 			return
 		}
+		switch req.CallType {
+		case "", "voice", "video":
+		default:
+			writeJSON(w, http.StatusBadRequest, richSendResult{Message: "call_type must be voice, video or empty"})
+			return
+		}
+		if req.ScheduleCall && req.CallType == "" && req.JoinLink == "" {
+			writeJSON(w, http.StatusBadRequest, richSendResult{Message: "schedule_call needs call_type (voice or video)"})
+			return
+		}
 		msg, err := buildEvent(req)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, richSendResult{Message: err.Error()})
 			return
+		}
+		if req.CallType != "" && req.JoinLink == "" {
+			if !sendGuard.allows(req.Recipient) {
+				writeJSON(w, http.StatusForbidden, richSendResult{Message: "recipient not in send allowlist"})
+				return
+			}
+			link, linkErr := createCallLink(client, req.CallType, req.StartTime)
+			if linkErr != nil {
+				writeJSON(w, http.StatusBadGateway, richSendResult{Message: fmt.Sprintf("could not create the WhatsApp call link: %v", linkErr)})
+				return
+			}
+			msg.EventMessage.JoinLink = proto.String(link)
 		}
 		sent, err := sendRichMessage(client, store, req.Recipient, msg, describeEvent(msg.GetEventMessage()), "event")
 		if err == nil && store != nil {
@@ -943,6 +1076,10 @@ type PollResults struct {
 	ChatJID         string             `json:"chat_jid"`
 	Name            string             `json:"name"`
 	SelectableCount int                `json:"selectable_count"`
+	HideVoterNames  bool               `json:"hide_voter_names"`
+	AllowAddOption  bool               `json:"allow_add_option"`
+	EndTime         int64              `json:"end_time,omitempty"`
+	Closed          bool               `json:"closed"`
 	Options         []PollOptionResult `json:"options"`
 	TotalVoters     int                `json:"total_voters"`
 }
@@ -950,7 +1087,8 @@ type PollResults struct {
 func (store *MessageStore) PollResults(id string) (PollResults, error) {
 	res := PollResults{MessageID: id}
 	var raw string
-	err := store.db.QueryRow(`SELECT chat_jid, name, options, selectable_count FROM polls WHERE message_id = ?`, id).Scan(&res.ChatJID, &res.Name, &raw, &res.SelectableCount)
+	err := store.db.QueryRow(`SELECT chat_jid, name, options, selectable_count, hide_voter_names, allow_add_option, end_time FROM polls WHERE message_id = ?`, id).
+		Scan(&res.ChatJID, &res.Name, &raw, &res.SelectableCount, &res.HideVoterNames, &res.AllowAddOption, &res.EndTime)
 	if err == sql.ErrNoRows {
 		return res, fmt.Errorf("poll %s not found (only polls seen by this bridge since it started recording polls are known)", id)
 	} else if err != nil {
@@ -960,6 +1098,7 @@ func (store *MessageStore) PollResults(id string) (PollResults, error) {
 	if err := json.Unmarshal([]byte(raw), &names); err != nil {
 		return res, err
 	}
+	res.Closed = res.EndTime > 0 && time.Now().Unix() >= res.EndTime
 	index := map[string]int{}
 	for i, n := range names {
 		index[n] = i
@@ -1029,4 +1168,49 @@ func (store *MessageStore) EventResponses(id string) (EventResponses, error) {
 		}
 	}
 	return res, rows.Err()
+}
+
+// createCallLink asks WhatsApp for a new call link, like the "WhatsApp call link"
+// switch in the event form. callType is voice or video.
+func createCallLink(client *whatsmeow.Client, callType string, startTime int64) (string, error) {
+	if callType == "voice" {
+		callType = "audio"
+	}
+	internals := client.DangerousInternals()
+	id := internals.GenerateRequestID()
+	ch := internals.WaitResponse(id)
+	content := waBinary.Node{Tag: "link_create", Attrs: waBinary.Attrs{"media": callType}}
+	if startTime > 0 {
+		content.Content = []waBinary.Node{{Tag: "event", Attrs: waBinary.Attrs{"start_time": fmt.Sprint(startTime)}}}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := internals.SendNode(ctx, waBinary.Node{
+		Tag:     "call",
+		Attrs:   waBinary.Attrs{"id": id, "to": types.NewJID("", "call")},
+		Content: []waBinary.Node{content},
+	})
+	if err != nil {
+		internals.CancelResponse(id, ch)
+		return "", err
+	}
+	select {
+	case resp := <-ch:
+		if resp == nil {
+			return "", fmt.Errorf("connection closed while creating the call link")
+		}
+		child, ok := resp.GetOptionalChildByTag("link_create")
+		token, _ := child.Attrs["token"].(string)
+		if !ok || token == "" {
+			return "", fmt.Errorf("unexpected answer from WhatsApp: %s", resp.String())
+		}
+		linkType := "voice"
+		if callType == "video" {
+			linkType = "video"
+		}
+		return fmt.Sprintf("https://call.whatsapp.com/%s/%s", linkType, token), nil
+	case <-ctx.Done():
+		internals.CancelResponse(id, ch)
+		return "", fmt.Errorf("WhatsApp did not answer the call link request")
+	}
 }
