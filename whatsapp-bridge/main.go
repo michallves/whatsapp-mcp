@@ -2709,6 +2709,28 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	}))
 
+	mux.HandleFunc("/api/flow/data", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req FlowDataRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Variables) == 0 {
+			http.Error(w, "variables is required", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		resp, err := client.DangerousInternals().SendMexIQ(ctx, flowDataQueryID, req.Variables)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		_, _ = w.Write(resp)
+	}))
+
 	// Handler for downloading media
 	mux.HandleFunc("/api/download", auth(func(w http.ResponseWriter, r *http.Request) {
 		// Only allow POST requests

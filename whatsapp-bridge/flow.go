@@ -100,3 +100,13 @@ func buildFlowReply(req InteractiveReplyRequest) (*waE2E.Message, error) {
 		ContextInfo: replyContext(req),
 	}}, nil
 }
+
+// flowDataQueryID is WhatsApp Web's persisted query WAWebGalaxyFlowsDrawerGetFlowDataQuery,
+// sent over the w:mex IQ, which returns the Flow definition and endpoint metadata.
+const flowDataQueryID = "40083220921276114"
+
+// FlowDataRequest is the body of /api/flow/data. Variables are passed through
+// as-is while the query shape is still being reverse engineered.
+type FlowDataRequest struct {
+	Variables json.RawMessage `json:"variables"`
+}
