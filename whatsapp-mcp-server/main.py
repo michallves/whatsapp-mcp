@@ -681,17 +681,24 @@ def reply_to_interactive(
     Args:
         recipient: Chat JID of the conversation
         kind: "button" (legacy buttons), "list" (list row), "template" (template quick
-              reply) or "native_flow" (quick_reply / list from native-flow messages; most
-              modern business bots)
-        option_id: The id shown in the marker of the chosen option
+              reply), "native_flow" (quick_reply / list from native-flow messages; most
+              modern business bots) or "flow" (submit a WhatsApp Flow form)
+        option_id: The id shown in the marker of the chosen option; for kind="flow", the
+                   flow_token shown in the "[Flow N]" marker
         title: The visible text of the chosen option
         message_id: ID of the interactive message being answered (recommended)
         sender_jid: JID of that message's sender (needed in groups)
         index: Button index, only for kind="template"
         name: native_flow only; response name (default "quick_reply")
-        params_json: native_flow only; raw response params, overrides the default
-                     {"display_text","id"} payload. Does not open or fill WhatsApp Flow
-                     forms; Flows must be completed on the phone.
+        params_json: native_flow: raw response params, overrides the default
+                     {"display_text","id"} payload. flow: JSON object with the form fields
+                     to submit (the flow_token is added from option_id).
+
+    WhatsApp Flows: the "[Flow N]" marker shows flow_id, flow_token, the first screen
+    and the data the business sent for it. The bridge cannot open the Flow screens, so
+    kind="flow" only works when the expected field names are known (from that data or
+    from the business); a Flow that loads its screens from the business server may
+    reject the submission. If unsure, tell the user instead of guessing fields.
     """
     success, status_message = whatsapp_send_interactive_reply(
         recipient, kind, option_id, title, message_id, sender_jid, index, name, params_json

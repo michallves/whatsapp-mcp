@@ -1724,14 +1724,14 @@ def send_interactive_reply(
 ) -> tuple[bool, str]:
     """Answer an interactive message (button, list row, template or native-flow quick reply).
 
-    kind is one of "button", "list", "template", "native_flow". option_id and title
+    kind is one of "button", "list", "template", "native_flow", "flow". option_id and title
     come from the "[... id=...]" markers shown in the interactive message content.
     """
     try:
         if not recipient:
             return False, "Recipient must be provided"
-        if kind not in ("button", "list", "template", "native_flow"):
-            return False, "kind must be one of: button, list, template, native_flow"
+        if kind not in ("button", "list", "template", "native_flow", "flow"):
+            return False, "kind must be one of: button, list, template, native_flow, flow"
         payload: dict[str, Any] = {
             "recipient": recipient,
             "kind": kind,
