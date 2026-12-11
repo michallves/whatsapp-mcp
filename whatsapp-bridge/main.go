@@ -295,6 +295,9 @@ func ensureMessageStoreSchema(db *sql.DB) error {
 	if err := ensureColumn(db, "messages", "quoted_message_id", "TEXT"); err != nil {
 		return fmt.Errorf("failed to ensure messages.quoted_message_id column: %w", err)
 	}
+	if err := ensureRichMessageSchema(db); err != nil {
+		return fmt.Errorf("failed to ensure poll and event tables: %w", err)
+	}
 	return nil
 }
 
@@ -1118,6 +1121,9 @@ func extractTextContent(msg *waProto.Message) string {
 	if t := extractContactCardText(msg); t != "" {
 		return t
 	}
+	if t := describeRichMessage(msg); t != "" {
+		return t
+	}
 	// WhatsApp Business templates arrive hydrated — body lives in
 	// HydratedTemplate.HydratedContentText. Without this branch every
 	// template-sent message (e.g. WABA Connect Hrms_* notifications)
@@ -1631,6 +1637,16 @@ func sendWhatsAppMessageWithID(client *whatsmeow.Client, messageStore *MessageSt
 		applyChatEphemeralSettings(msg, settings)
 	}
 
+	// whatsmeow fetches group members inside SendMessage with a 75s IQ timeout
+	// while holding its group cache lock. When WhatsApp does not answer that one
+	// query the send hangs and fails. Warm the cache first with short, retried
+	// queries so SendMessage finds the members already cached.
+	if recipientJID.Server == types.GroupServer {
+		if warmErr := warmGroupCache(client, recipientJID); warmErr != nil {
+			return false, fmt.Sprintf("Error sending message: failed to get group members: %v", warmErr), ""
+		}
+	}
+
 	// Send message
 	resp, err := client.SendMessage(context.Background(), recipientJID, msg)
 
@@ -1995,6 +2011,10 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	isStatus := msg.Info.Chat == types.StatusBroadcastJID
 	shouldForward := !isStatus && webhooksEnabled() && (forwardSelfMessages || !msg.Info.IsFromMe)
 
+	if handleRichMessage(client, messageStore, msg, chatJID, sender, msgTimestamp, logger) {
+		return
+	}
+
 	// Reactions arrive as their own message stanza rather than message content.
 	// Persist them in the messages table as media_type="reaction", with the
 	// emoji in `content` and the reacted-to message ID in `filename`, then
@@ -2036,6 +2056,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 
 	// Skip if there's no content and no media
 	if content == "" && mediaType == "" {
+		logger.Debugf("Skipped message %s in %s without text or media (fields: %s)", msg.Info.ID, chatJID, messageFieldNames(msg.Message))
 		return
 	}
 
@@ -2418,6 +2439,9 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	// Groups and communities: create, members, settings, photo (see group_manage.go)
 	registerGroupManageEndpoint(mux, auth, client, allowedMediaRoots)
 
+	// Polls, contact cards, stickers, events and Pix (see rich_messages.go)
+	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
+
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -2691,6 +2715,87 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	}))
+
+	mux.HandleFunc("/api/flow/data", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req FlowDataRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Variables) == 0 {
+			http.Error(w, "variables is required", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		resp, err := client.DangerousInternals().SendMexIQ(ctx, flowDataQueryID, req.Variables)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		_, _ = w.Write(resp)
+	}))
+
+	// WhatsApp Flows: open the form a "[Flow N]" message points to, then
+	// press its button screen by screen (see flow_runner.go).
+	flowHandler := func(submit bool) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req FlowStepRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Recipient == "" || req.FlowID == "" || req.FlowToken == "" {
+				http.Error(w, "recipient, flow_id and flow_token are required", http.StatusBadRequest)
+				return
+			}
+			chatJID, err := resolveRecipientJID(client, req.Recipient)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			bizJID := chatJID
+			if chatJID.Server == types.HiddenUserServer {
+				if pn, err := client.Store.LIDs.GetPNForLID(r.Context(), chatJID); err == nil && !pn.IsEmpty() {
+					bizJID = pn
+				}
+			}
+			req.BizJID = flowBizJID(bizJID.ToNonAD().String())
+			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+			defer cancel()
+			var res *FlowStepResult
+			if submit {
+				res, err = runFlowStep(ctx, req, func(params map[string]any) error {
+					b, err := json.Marshal(params)
+					if err != nil {
+						return err
+					}
+					msg, err := buildFlowReply(InteractiveReplyRequest{
+						Recipient: req.Recipient, Kind: "flow", OptionID: req.FlowToken,
+						MessageID: req.MessageID, SenderJID: req.SenderJID, ParamsJSON: string(b),
+					})
+					if err != nil {
+						return err
+					}
+					_, err = client.SendMessage(context.Background(), chatJID, msg)
+					return err
+				})
+			} else {
+				res, err = openFlow(ctx, req)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err != nil {
+				w.WriteHeader(http.StatusBadGateway)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(res)
+		})
+	}
+	mux.HandleFunc("/api/flow/open", flowHandler(false))
+	mux.HandleFunc("/api/flow/submit", flowHandler(true))
 
 	// Handler for downloading media
 	mux.HandleFunc("/api/download", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -3159,6 +3264,7 @@ func main() {
 
 		case *events.ChatPresence:
 			emitGatewayPresence(v)
+			forwardChatPresence(v)
 
 		case *events.Connected:
 			logger.Infof("✓ Successfully connected to WhatsApp servers")
@@ -3166,6 +3272,7 @@ func main() {
 				emitGatewayEvent("connection.update", map[string]interface{}{"state": "open", "wuid": client.Store.ID.String()})
 				emitGatewayContacts(client)
 			}
+			go subscribeWatchedPresence(client, logger)
 
 		case *events.LoggedOut:
 			logger.Warnf("⚠️  Device logged out, please scan QR code to log in again")
@@ -3904,4 +4011,20 @@ func placeholderWaveform(duration uint32) []byte {
 	}
 
 	return waveform
+}
+
+func warmGroupCache(client *whatsmeow.Client, jid types.JID) error {
+	var lastErr error
+	for attempt := 1; attempt <= 4; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		_, err := client.GetGroupInfo(ctx, jid)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		fmt.Printf("Group info for %s failed (attempt %d/4): %v\n", jid, attempt, err)
+		time.Sleep(time.Duration(attempt) * time.Second)
+	}
+	return lastErr
 }

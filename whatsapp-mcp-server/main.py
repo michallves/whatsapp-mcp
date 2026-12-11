@@ -1,15 +1,19 @@
+import functools
 import os
 import signal
 import sys
 import tempfile
 from typing import Annotated, Any
 
+import anyio
 import requests
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import Field
 
 import media_preview
+import rich_messages
 import transcription
+import video
 from mcp_config import resolve_host, resolve_port, resolve_transport
 from parent_watchdog import install_stdio_parent_watchdog
 from whatsapp import (
@@ -71,6 +75,9 @@ from whatsapp import (
     mark_messages_read as whatsapp_mark_messages_read,
 )
 from whatsapp import (
+    open_flow as whatsapp_open_flow,
+)
+from whatsapp import (
     search_contacts as whatsapp_search_contacts,
 )
 from whatsapp import (
@@ -94,10 +101,25 @@ from whatsapp import (
 from whatsapp import (
     stage_image_bytes as whatsapp_stage_image_bytes,
 )
+from whatsapp import (
+    submit_flow as whatsapp_submit_flow,
+)
 
 # Initialize FastMCP server. Env-var handling is deferred to the __main__ block
 # so importing this module never parses env vars or exits the process.
 mcp = FastMCP("whatsapp")
+
+
+def threaded_tool():
+    def register(fn):
+        @functools.wraps(fn)
+        async def run(*args, **kwargs):
+            return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+
+        mcp.add_tool(run)
+        return fn
+
+    return register
 
 PreviewDimension = Annotated[
     int,
@@ -457,6 +479,195 @@ def edit_message(recipient: str, message_id: str, text: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def send_poll(
+    recipient: str,
+    question: str,
+    options: list[str],
+    allow_multiple: bool = False,
+    hide_voter_names: bool = False,
+    end_time: str = "",
+    allow_add_option: bool = False,
+) -> dict[str, Any]:
+    """Create a WhatsApp poll (enquete) in a chat or group, with the same options as the app.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        question: The poll question
+        options: 2 to 12 distinct answer options
+        allow_multiple: "Permitir várias respostas". False = each person picks one option
+        hide_voter_names: "Ocultar nomes dos votantes" (anonymous votes)
+        end_time: "Definir prazo": when voting closes, ISO 8601 like "2026-12-20T18:00"
+                  (no offset = WHATSAPP_TIMEZONE or the server time) or unix seconds. Empty = no deadline
+        allow_add_option: Let participants add their own options
+
+    Returns:
+        {success, message, id}. Keep the id to read the votes with get_poll_results.
+    """
+    return rich_messages.send_poll(
+        recipient, question, options, allow_multiple, hide_voter_names, end_time, allow_add_option
+    )
+
+
+@mcp.tool()
+def get_poll_results(message_id: str) -> dict[str, Any]:
+    """Read the votes of a poll: each option with its vote count and who voted.
+
+    Works for polls sent by this account and polls received in any chat while the bridge
+    was running with poll support. A person who changes the vote counts only with the latest.
+
+    Args:
+        message_id: ID of the poll message (from send_poll or list_messages)
+    """
+    return rich_messages.poll_results(message_id)
+
+
+@mcp.tool()
+def send_contact(recipient: str, contacts: list[dict[str, str]]) -> dict[str, Any]:
+    """Share one or more contact cards (vCard), like the Contact option in WhatsApp.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        contacts: List of {"name": ..., "phone": ...} with optional "organization" and "email".
+                  The phone needs the country code (e.g. "5585999990000").
+    """
+    return rich_messages.send_contacts(recipient, contacts)
+
+
+@mcp.tool()
+def send_sticker(
+    recipient: str,
+    media_path: str | None = None,
+    image_base64: str | None = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    """Send an image or short animation as a WhatsApp sticker (figurinha).
+
+    The bridge converts it to a 512x512 WebP sticker, keeping transparency and padding the
+    image to a square. A gif, mp4, webm or mov becomes an animated sticker (first 6 seconds).
+    Pass exactly one source.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        media_path: Path on the machine running this server (png, jpeg, webp, gif, mp4, webm or mov, up to 15 MB)
+        image_base64: Image bytes, base64-encoded (png, jpeg, webp or gif)
+        image_url: Public https URL of a png, jpeg, webp or gif (up to 5 MB)
+    """
+    return rich_messages.send_sticker(recipient, media_path, image_base64, image_url)
+
+
+@mcp.tool()
+def send_event(
+    recipient: str,
+    name: str,
+    start_time: str,
+    end_time: str = "",
+    description: str = "",
+    location_name: str = "",
+    location_address: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    join_link: str = "",
+    allow_extra_guests: bool = False,
+    call_type: str = "",
+    schedule_call: bool = False,
+    reminder_minutes: int = 0,
+) -> dict[str, Any]:
+    """Create a WhatsApp event (Evento) that people can answer with Going / Maybe / Not going.
+
+    Same fields as the event form in the app: name, description, start, optional end,
+    optional place, optional WhatsApp call link (voice or video), +1 guests and reminder.
+
+    Args:
+        recipient: Group JID (id@g.us) or a person (phone with country code or JID)
+        name: Event title
+        start_time: ISO 8601 like "2026-12-20T19:30" (no offset = WHATSAPP_TIMEZONE or the server time)
+                    or unix seconds
+        end_time: Optional end, same format
+        description: Optional details
+        location_name: Optional place name
+        location_address: Optional address
+        latitude: Optional latitude of the place (with longitude)
+        longitude: Optional longitude of the place
+        join_link: Optional link of an existing call or meeting. A WhatsApp call link
+                   (https://call.whatsapp.com/...) becomes the event's call button; any other
+                   link (Meet, Zoom...) is added to the description, since the event card only
+                   accepts WhatsApp call links
+        allow_extra_guests: "Permitir acompanhantes": people can say they bring extra guests
+        call_type: "voice" or "video" creates a new WhatsApp call link for the event
+                   (the "Link de chamada do WhatsApp" option). Ignored when join_link is given
+        schedule_call: Send it as a scheduled call ("Agendar ligação") instead of a regular event;
+                       needs call_type or join_link
+        reminder_minutes: Remind participants this many minutes before the start (0 = no reminder)
+
+    Returns:
+        {success, message, id}. Keep the id to read the answers with get_event_responses.
+    """
+    return rich_messages.send_event(
+        recipient,
+        name,
+        start_time,
+        end_time,
+        description,
+        location_name,
+        location_address,
+        latitude,
+        longitude,
+        join_link,
+        allow_extra_guests,
+        call_type,
+        schedule_call,
+        reminder_minutes,
+    )
+
+
+@mcp.tool()
+def get_event_responses(message_id: str) -> dict[str, Any]:
+    """Read who answered an event: going, maybe and not_going, plus extra guests.
+
+    Args:
+        message_id: ID of the event message (from send_event or list_messages)
+    """
+    return rich_messages.event_responses(message_id)
+
+
+@mcp.tool()
+def send_pix(
+    recipient: str,
+    key: str,
+    key_type: str,
+    merchant_name: str,
+    amount: float | None = None,
+    description: str = "",
+    city: str = "",
+    txid: str = "",
+    mode: str = "card",
+) -> dict[str, Any]:
+    """Send a Pix payment request: the key, the receiver and, optionally, the amount.
+
+    mode:
+      - "card": the WhatsApp Pix card with the "Copiar chave Pix" button (default)
+      - "text": a plain text message with the key and, when city is given, the
+                "Pix copia e cola" code (works on every WhatsApp version)
+      - "both": the card followed by the copia e cola code in a separate message
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person or group@g.us)
+        key: The Pix key (CPF, CNPJ, e-mail, phone as +5585..., or random key)
+        key_type: CPF, CNPJ, EMAIL, PHONE or EVP (random key)
+        merchant_name: Name of who receives the money
+        amount: Optional amount in reais (e.g. 19.90)
+        description: Optional text such as "Pedido 123"
+        city: City of who receives; required to build the copia e cola code
+        txid: Optional identifier written into the copia e cola code (letters and digits, up to 25)
+        mode: card, text or both
+
+    Returns:
+        {success, message, id, ids, br_code}. br_code is the copia e cola code when city was given.
+    """
+    return rich_messages.send_pix(recipient, key, key_type, merchant_name, amount, description, city, txid, mode)
+
+
+@mcp.tool()
 def reply_to_interactive(
     recipient: str,
     kind: str,
@@ -476,22 +687,89 @@ def reply_to_interactive(
     Args:
         recipient: Chat JID of the conversation
         kind: "button" (legacy buttons), "list" (list row), "template" (template quick
-              reply) or "native_flow" (quick_reply / list from native-flow messages; most
-              modern business bots)
-        option_id: The id shown in the marker of the chosen option
+              reply), "native_flow" (quick_reply / list from native-flow messages; most
+              modern business bots) or "flow" (submit a WhatsApp Flow form)
+        option_id: The id shown in the marker of the chosen option; for kind="flow", the
+                   flow_token shown in the "[Flow N]" marker
         title: The visible text of the chosen option
         message_id: ID of the interactive message being answered (recommended)
         sender_jid: JID of that message's sender (needed in groups)
         index: Button index, only for kind="template"
         name: native_flow only; response name (default "quick_reply")
-        params_json: native_flow only; raw response params, overrides the default
-                     {"display_text","id"} payload. Does not open or fill WhatsApp Flow
-                     forms; Flows must be completed on the phone.
+        params_json: native_flow: raw response params, overrides the default
+                     {"display_text","id"} payload. flow: JSON object with the form fields
+                     to submit (the flow_token is added from option_id).
+
+    WhatsApp Flows ("[Flow N]" markers): use open_flow and submit_flow, which open the
+    form and fill it screen by screen. kind="flow" sends raw fields without checking them.
     """
     success, status_message = whatsapp_send_interactive_reply(
         recipient, kind, option_id, title, message_id, sender_jid, index, name, params_json
     )
     return {"success": success, "message": status_message}
+
+
+@mcp.tool()
+def open_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str = "",
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Open a WhatsApp Flow form (the "CLIQUE AQUI" button of a "[Flow N]" message).
+
+    Does what tapping the button does on the phone: downloads the form, and shows
+    the screen with its texts, the fields to fill (name, type, label, required,
+    options with ids) and the button. Nothing is sent to the chat.
+
+    Args:
+        recipient: Chat JID of the business
+        flow_id: flow_id from the "[Flow N]" marker
+        flow_token: flow_token from the "[Flow N]" marker
+        screen: "tela=" from the marker; empty lets the business choose the first screen
+        data: "dados=" from the marker (JSON object); values shown as "<omitido...>" can be left out
+
+    Returns {"screen": {...}, "data": {...}}. Answer it with submit_flow.
+    """
+    ok, result = whatsapp_open_flow(recipient, flow_id, flow_token, screen, data)
+    return {"success": ok, **result}
+
+
+@mcp.tool()
+def submit_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str,
+    form: dict[str, Any] | None = None,
+    data: dict[str, Any] | None = None,
+    message_id: str = "",
+    sender_jid: str = "",
+) -> dict[str, Any]:
+    """Fill the current screen of a WhatsApp Flow and press its button.
+
+    Use the field names from open_flow (or from the previous submit_flow) as keys of
+    form; for options use the option id, for multi-select (ChipsSelector, CheckboxGroup)
+    a list of ids, for dates "YYYY-MM-DD".
+
+    The result is either the next screen ({"screen", "data"}: call submit_flow again with
+    that screen and pass that data back) or {"completed": true}, when the form was sent to
+    the chat like the phone does. "error_message" means the business rejected the input:
+    fix it and submit the same screen again.
+
+    Args:
+        recipient: Chat JID of the business
+        flow_id: flow_id from the "[Flow N]" marker
+        flow_token: flow_token from the "[Flow N]" marker
+        screen: id of the screen being answered
+        form: field values for this screen
+        data: the "data" returned with this screen by open_flow/submit_flow
+        message_id: ID of the "[Flow N]" message (quoted in the final answer)
+        sender_jid: sender of that message (needed in groups)
+    """
+    ok, result = whatsapp_submit_flow(recipient, flow_id, flow_token, screen, form, data, message_id, sender_jid)
+    return {"success": ok, **result}
 
 
 @mcp.tool()
@@ -956,7 +1234,7 @@ def get_group_profile_pictures(group_jid: str, dest_dir: str | None = None, prev
     return whatsapp_get_group_profile_pictures(group_jid, dest_dir, preview)
 
 
-@mcp.tool()
+@threaded_tool()
 def download_media(message_id: str, chat_jid: str) -> dict[str, Any]:
     """Download media from a WhatsApp message and get the local file path.
 
@@ -975,7 +1253,7 @@ def download_media(message_id: str, chat_jid: str) -> dict[str, Any]:
         return {"success": False, "message": "Failed to download media"}
 
 
-@mcp.tool()
+@threaded_tool()
 def view_media(
     message_id: str,
     chat_jid: str,
@@ -1016,7 +1294,7 @@ def view_media(
     return Image(data=data, format=image_format)
 
 
-@mcp.tool()
+@threaded_tool()
 def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dict[str, Any]:
     """Transcribe a WhatsApp voice note and return its text.
 
@@ -1083,6 +1361,77 @@ def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dic
         "message": "Transcribed",
         "transcript": f"{transcription.label(model, provider)}{text}",
     }
+
+
+@threaded_tool()
+def transcribe_video(
+    message_id: str, chat_jid: str, max_frames: int = video.DEFAULT_MAX_FRAMES, force: bool = False
+) -> Any:
+    """Let the AI watch a WhatsApp video: timestamped speech plus key frames.
+
+    Downloads the video, extracts the audio with ffmpeg, transcribes it with the
+    same engine as transcribe_audio (each line prefixed with [mm:ss]) and picks
+    up to max_frames key frames by scene change, filled in at even intervals
+    for static footage. Returns the transcript followed by each frame as an
+    image labelled with its timestamp. The transcript is also stored on the
+    message row, so list_messages shows it afterwards; frames are always
+    re-extracted. Videos without an audio track return frames only.
+
+    Args:
+        message_id: The ID of the message containing the video
+        chat_jid: The JID of the chat containing the message
+        max_frames: Number of key frames to return, 1 to 16 (default 8)
+        force: Transcribe again even when a transcript is already stored
+
+    Returns:
+        A list with the transcript text and the labelled frames, or a dictionary explaining the failure
+    """
+    try:
+        video.validate_max_frames(max_frames)
+    except video.VideoError as exc:
+        return {"success": False, "message": str(exc)}
+
+    file_path = whatsapp_download_media(message_id, chat_jid)
+    if not file_path:
+        return {"success": False, "message": "Failed to download media. WhatsApp expires old media."}
+    if not video.is_video(file_path):
+        return {
+            "success": False,
+            "message": "This message is not a video. Use view_media or transcribe_audio.",
+            "file_path": file_path,
+        }
+
+    stored = None if force else video.stored_video_transcript(MESSAGES_DB_PATH, message_id, chat_jid)
+    try:
+        with tempfile.TemporaryDirectory() as work_dir:
+            if stored:
+                result = video.analyse_frames_only(file_path, work_dir, max_frames)
+                transcript_text = stored
+            else:
+                result = video.analyse(file_path, work_dir, max_frames)
+                transcript_text = result["transcript"]
+                if transcript_text:
+                    provider = transcription.provider_name()
+                    video.store_video_transcript(
+                        MESSAGES_DB_PATH,
+                        message_id,
+                        chat_jid,
+                        transcript_text,
+                        transcription.configured_model(provider),
+                    )
+    except (video.VideoError, transcription.TranscriptionError) as exc:
+        return {"success": False, "message": str(exc), "file_path": file_path}
+
+    header = f"Video of {video.format_time(result['duration'])}."
+    if not result["has_audio"]:
+        header += " No audio track."
+    elif not transcript_text:
+        header += " No speech detected."
+    parts: list[Any] = [header + ("\n\nTranscript:\n" + transcript_text if transcript_text else "")]
+    for moment, data in result["frames"]:
+        parts.append(f"Frame at {video.format_time(moment)}")
+        parts.append(Image(data=data, format="jpeg"))
+    return parts
 
 
 def shutdown_handler(signum, frame):

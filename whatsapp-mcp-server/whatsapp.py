@@ -1724,14 +1724,14 @@ def send_interactive_reply(
 ) -> tuple[bool, str]:
     """Answer an interactive message (button, list row, template or native-flow quick reply).
 
-    kind is one of "button", "list", "template", "native_flow". option_id and title
+    kind is one of "button", "list", "template", "native_flow", "flow". option_id and title
     come from the "[... id=...]" markers shown in the interactive message content.
     """
     try:
         if not recipient:
             return False, "Recipient must be provided"
-        if kind not in ("button", "list", "template", "native_flow"):
-            return False, "kind must be one of: button, list, template, native_flow"
+        if kind not in ("button", "list", "template", "native_flow", "flow"):
+            return False, "kind must be one of: button, list, template, native_flow, flow"
         payload: dict[str, Any] = {
             "recipient": recipient,
             "kind": kind,
@@ -1749,6 +1749,64 @@ def send_interactive_reply(
         return False, f"Error: HTTP {response.status_code} - {response.text}"
     except requests.RequestException as e:
         return False, f"Request error: {e}"
+
+
+def _flow_request(path: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    if not payload.get("recipient") or not payload.get("flow_id") or not payload.get("flow_token"):
+        return False, {"error": "recipient, flow_id and flow_token are required"}
+    try:
+        response = requests.post(f"{WHATSAPP_API_BASE_URL}{path}", json=payload, headers=_bridge_headers(), timeout=90)
+    except requests.RequestException as e:
+        return False, {"error": f"Request error: {e}"}
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"error": response.text}
+    if response.status_code == 200:
+        return True, body
+    if "error" not in body:
+        body = {"error": f"HTTP {response.status_code} - {response.text}"}
+    return False, body
+
+
+def open_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str = "",
+    data: dict[str, Any] | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Open the WhatsApp Flow form a "[Flow N]" message points to and describe its screen."""
+    return _flow_request(
+        "/flow/open",
+        {"recipient": recipient, "flow_id": flow_id, "flow_token": flow_token, "screen": screen, "data": data or {}},
+    )
+
+
+def submit_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str,
+    form: dict[str, Any] | None = None,
+    data: dict[str, Any] | None = None,
+    message_id: str = "",
+    sender_jid: str = "",
+) -> tuple[bool, dict[str, Any]]:
+    """Fill a Flow screen and press its button (next screen, or the form is sent)."""
+    return _flow_request(
+        "/flow/submit",
+        {
+            "recipient": recipient,
+            "flow_id": flow_id,
+            "flow_token": flow_token,
+            "screen": screen,
+            "form": form or {},
+            "data": data or {},
+            "message_id": message_id,
+            "sender_jid": sender_jid,
+        },
+    )
 
 
 def _media_roots() -> list[str]:
