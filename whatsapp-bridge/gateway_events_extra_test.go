@@ -52,3 +52,26 @@ func TestContactsParts(t *testing.T) {
 		t.Error("exact fit is one part")
 	}
 }
+
+func TestPollVoteGatewayData(t *testing.T) {
+	info := types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:      types.NewJID("120363012345678901", types.GroupServer),
+			Sender:    types.NewJID("123456789", types.HiddenUserServer),
+			SenderAlt: types.NewJID("5585999990000", types.DefaultUserServer),
+			IsGroup:   true,
+		},
+		ID: "VOTE1",
+	}
+	data := pollVoteGatewayData(info, "POLL1", []string{"Sim"})
+	if data["pollMessageId"] != "POLL1" || data["voter"] != "123456789@lid" || data["voterAlt"] != "5585999990000@s.whatsapp.net" {
+		t.Fatalf("unexpected data %v", data)
+	}
+	key := data["key"].(map[string]interface{})
+	if key["remoteJid"] != "120363012345678901@g.us" || key["participant"] != "123456789@lid" {
+		t.Fatalf("unexpected key %v", key)
+	}
+	if opts := data["options"].([]string); len(opts) != 1 || opts[0] != "Sim" {
+		t.Fatalf("unexpected options %v", opts)
+	}
+}

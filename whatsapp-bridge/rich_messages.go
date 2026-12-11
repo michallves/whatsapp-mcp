@@ -415,6 +415,7 @@ func handleRichMessage(client *whatsmeow.Client, store *MessageStore, msg *event
 		if err := store.SavePollVote(pollID, sender, chosen, at); err != nil {
 			logger.Warnf("Failed to store poll vote on %s: %v", pollID, err)
 		}
+		emitGatewayPollVote(msg.Info, pollID, chosen)
 		if richShouldForward(msg) {
 			SendPollVoteWebhook(sender, chatJID, msg.Info.IsFromMe, msg.Info.ID, pollID, chosen)
 		}

@@ -26,6 +26,7 @@ was added on top.
 | Save a contact in the phone's address book from a number or a received contact card (vCard) | `add_contact` (`POST /api/check-numbers`, `POST /api/contact-edit`) |
 | Show your own names for contacts (project, role) without touching the phone's address book | `set_contact_alias`, `list_contact_aliases` |
 | Answer buttons, lists and templates | `reply_to_interactive`, `POST /api/interactive-reply` |
+| Open and fill WhatsApp Flow forms ("CLIQUE AQUI") screen by screen, like tapping the button on the phone | `open_flow`, `submit_flow` (`POST /api/flow/open`, `POST /api/flow/submit`, see `flow_runner.go`) |
 | Optional webhook heads-up for audio, video and documents (`WEBHOOK_NOTIFY_MEDIA=true`): message ID and type only, no file contents | `whatsapp-bridge/webhook.go` |
 | Clearer transcription errors | `whatsapp-mcp-server/transcription.py` |
 
@@ -115,6 +116,21 @@ hides it from people who do not have them as a contact), `rate_limited`, `not_co
 Buttons, list rows, templates and native-flow quick replies are now shown in message text with markers
 that include their ids, and `reply_to_interactive` answers them (`POST /api/interactive-reply` on the
 bridge).
+
+WhatsApp Flows (forms behind a "[Flow N]" marker) are filled with `open_flow` and `submit_flow`. The
+bridge does what WhatsApp Web does when the button is tapped:
+
+1. downloads the form definition from `web.whatsapp.com/flows/json/<flow_id>`;
+2. reads the business endpoint public key and proxy secret from `graph.whatsapp.com/graphql/catalog`;
+3. for screens whose button runs `data_exchange`, sends the form to the business through
+   `graph.whatsapp.com/graphql/extensions`, encrypted with AES-128-GCM and an RSA-OAEP-SHA256 wrapped key,
+   and decrypts the next screen;
+4. when the Flow completes (`complete`, or the business answers `SUCCESS`), sends the native-flow
+   response to the chat, quoting the Flow message.
+
+`open_flow` returns the screen with its fields (name, type, label, required, options) and `submit_flow`
+returns the next screen or `{"completed": true}`. Base64 images in the Flow data are left out of message
+text and screens. Both endpoints follow `WHATSAPP_SEND_ALLOWLIST`.
 
 ### Syncing with upstream
 

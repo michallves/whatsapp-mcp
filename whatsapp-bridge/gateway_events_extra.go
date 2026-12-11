@@ -137,3 +137,25 @@ func emitGatewayContacts(client *whatsmeow.Client) {
 		}
 	}()
 }
+
+// pollVoteGatewayData is the poll.vote payload: the decrypted choice of one voter,
+// so the gateway receiver does not need the poll secret to read votes.
+func pollVoteGatewayData(info types.MessageInfo, pollID string, options []string) map[string]interface{} {
+	data := map[string]interface{}{
+		"key":           gatewayKey(info),
+		"pollMessageId": pollID,
+		"options":       append([]string{}, options...),
+		"voter":         info.Sender.ToNonAD().String(),
+	}
+	if !info.SenderAlt.IsEmpty() {
+		data["voterAlt"] = info.SenderAlt.ToNonAD().String()
+	}
+	return data
+}
+
+func emitGatewayPollVote(info types.MessageInfo, pollID string, options []string) {
+	if !gatewayEventsEnabled() {
+		return
+	}
+	emitGatewayEvent("poll.vote", pollVoteGatewayData(info, pollID, options))
+}
