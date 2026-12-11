@@ -125,6 +125,7 @@ type fakeFlowServer struct {
 	key       *rsa.PrivateKey
 	flows     map[string]string
 	exchanges []map[string]any
+	jsonPaths []string
 	reply     func(req map[string]any) map[string]any
 }
 
@@ -147,6 +148,7 @@ func newFakeFlowServer(t *testing.T) (*fakeFlowServer, *httptest.Server) {
 func (f *fakeFlowServer) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/flows/json/"):
+		f.jsonPaths = append(f.jsonPaths, r.URL.RequestURI())
 		// web.whatsapp.com answers 400 unless the request looks like the
 		// same-origin fetch WhatsApp Web makes.
 		if r.Header.Get("Sec-Fetch-Site") != "same-origin" || r.Header.Get("Sec-Fetch-Mode") != "cors" || r.Header.Get("Sec-Fetch-Dest") != "empty" {
@@ -353,6 +355,22 @@ func TestOpenFlowWithScreenUsesGivenData(t *testing.T) {
 	}
 	if len(fake.exchanges) != 0 || res.Screen.Button != "Continuar" || res.Screen.Texts[0] != "FORTALEZA - CANINDE" {
 		t.Errorf("got %+v", res.Screen)
+	}
+}
+
+func TestFlowIDMustBeAnIdentifier(t *testing.T) {
+	fake, _ := newFakeFlowServer(t)
+	fake.flows["seat"] = seatFlowJSON
+	for _, bad := range []string{"../../api", "1?x=1", "a/b", ""} {
+		if _, err := openFlow(t.Context(), FlowStepRequest{BizJID: "5585@c.us", FlowID: bad, FlowToken: "tok", Screen: "SEAT_SCREEN"}); err == nil {
+			t.Errorf("flow_id %q should be rejected", bad)
+		}
+	}
+	if len(fake.jsonPaths) != 0 {
+		t.Errorf("invalid flow_id must not reach the network: %v", fake.jsonPaths)
+	}
+	if _, err := openFlow(t.Context(), FlowStepRequest{BizJID: "5585@c.us", FlowID: "seat", FlowToken: "tok", Screen: "SEAT_SCREEN"}); err != nil {
+		t.Errorf("valid flow_id rejected: %v", err)
 	}
 }
 

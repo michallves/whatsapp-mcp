@@ -336,7 +336,12 @@ func flowHTTPDo(ctx context.Context, method, url string, body any) ([]byte, int,
 	return b, resp.StatusCode, err
 }
 
+var flowIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 func fetchFlowDefinition(ctx context.Context, flowID string) (*flowDefinition, error) {
+	if !flowIDRe.MatchString(flowID) {
+		return nil, fmt.Errorf("invalid flow_id %q", flowID)
+	}
 	if v, ok := flowDefCache.Load(flowID); ok {
 		return v.(*flowDefinition), nil
 	}
