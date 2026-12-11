@@ -3,8 +3,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSendGuardAllows(t *testing.T) {
@@ -61,5 +63,50 @@ func TestSendGuardMiddleware(t *testing.T) {
 	}
 	if reached != 1 {
 		t.Errorf("handler reached %d times, want 1", reached)
+	}
+}
+
+func TestSendAllowlistExtraFileWidensAndReloads(t *testing.T) {
+	path := t.TempDir() + "/extra.txt"
+	g := newSendGuardFromEnv("5585999990000").withExtraFile(path)
+	if g.allows("5585911112222@s.whatsapp.net") {
+		t.Fatal("contact outside env list and without file must be refused")
+	}
+	if err := os.WriteFile(path, []byte("5585911112222\n+55 85 93333-4444, 5585955556666@s.whatsapp.net\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.checkedAt = time.Time{}
+	for _, jid := range []string{"5585911112222@s.whatsapp.net", "558593333-4444", "5585955556666"} {
+		if !g.allows(jid) {
+			t.Fatalf("%s should be allowed by the extra file", jid)
+		}
+	}
+	if !g.allows("5585999990000") {
+		t.Fatal("env list must keep working")
+	}
+	if err := os.WriteFile(path, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Minute)
+	_ = os.Chtimes(path, future, future)
+	g.checkedAt = time.Time{}
+	if g.allows("5585911112222") {
+		t.Fatal("removed contact must be refused after reload")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	g.checkedAt = time.Time{}
+	if g.allows("5585955556666") || !g.allows("5585999990000") {
+		t.Fatal("missing file means only the env list")
+	}
+}
+
+func TestSendAllowlistExtraFileNeverUnlocks(t *testing.T) {
+	if newSendGuardFromEnv("").withExtraFile("/tmp/whatever") != nil {
+		t.Fatal("an unrestricted instance stays unrestricted")
+	}
+	if len(parseGuardUsers("120363@g.us\n")) != 0 {
+		t.Fatal("groups never enter the allowlist")
 	}
 }

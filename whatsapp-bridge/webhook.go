@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -71,6 +72,49 @@ type WebhookPayload struct {
 	ReactionToMessageID string  `json:"reactionToMessageId,omitempty"`
 	ReactionEmoji       *string `json:"reactionEmoji,omitempty"`
 	ReactionRemoved     *bool   `json:"reactionRemoved,omitempty"`
+	// Poll vote fields - populated when EventType is "poll_vote".
+	PollMessageID string   `json:"pollMessageId,omitempty"`
+	PollOptions   []string `json:"pollOptions,omitempty"`
+	// Event answer fields - populated when EventType is "event_response".
+	EventMessageID   string `json:"eventMessageId,omitempty"`
+	EventResponse    string `json:"eventResponse,omitempty"`
+	EventExtraGuests int32  `json:"eventExtraGuests,omitempty"`
+}
+
+// SendPollVoteWebhook reports a poll vote; options is the voter's full current
+// choice (empty when the vote was withdrawn).
+func SendPollVoteWebhook(sender, chatJID string, isFromMe bool, messageID, pollID string, options []string) {
+	content := "[Voto na enquete] " + strings.Join(options, ", ")
+	if len(options) == 0 {
+		content = "[Voto na enquete retirado]"
+	}
+	sendWebhookPayload(WebhookPayload{
+		EventType:     "poll_vote",
+		Sender:        sender,
+		Content:       content,
+		ChatJID:       chatJID,
+		IsFromMe:      isFromMe,
+		MessageID:     messageID,
+		MediaType:     "poll_vote",
+		PollMessageID: pollID,
+		PollOptions:   append([]string{}, options...),
+	})
+}
+
+// SendEventResponseWebhook reports an answer (going, not_going, maybe) to an event.
+func SendEventResponseWebhook(sender, chatJID string, isFromMe bool, messageID, eventID, response string, extraGuests int32) {
+	sendWebhookPayload(WebhookPayload{
+		EventType:        "event_response",
+		Sender:           sender,
+		Content:          "[Resposta ao evento] " + response,
+		ChatJID:          chatJID,
+		IsFromMe:         isFromMe,
+		MessageID:        messageID,
+		MediaType:        "event_response",
+		EventMessageID:   eventID,
+		EventResponse:    response,
+		EventExtraGuests: extraGuests,
+	})
 }
 
 // webhookNotifiesMedia reports whether a message of the given media type

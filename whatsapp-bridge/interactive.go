@@ -145,7 +145,7 @@ func describeNativeFlowButton(n int, name, paramsJSON string) string {
 		}
 		return strings.Join(out, "\n")
 	case "galaxy_message", "flow", "open_flow":
-		return fmt.Sprintf("[Flow %d] %s (formulário WhatsApp Flow; abrir/preencher exige o app do celular)", n, str("flow_cta"))
+		return describeFlowButton(n, p)
 	default:
 		return fmt.Sprintf("[Botão %d tipo=%s] %s", n, name, str("display_text"))
 	}
@@ -156,7 +156,7 @@ func describeNativeFlowButton(n int, name, paramsJSON string) string {
 // (template quick reply) or "native_flow" (quick_reply / single_select from an
 // InteractiveMessage; also accepts a custom name + params_json).
 func buildInteractiveReply(req InteractiveReplyRequest) (*waE2E.Message, error) {
-	if req.OptionID == "" && req.Kind != "native_flow" {
+	if req.OptionID == "" && req.Kind != "native_flow" && req.Kind != "flow" {
 		return nil, fmt.Errorf("option_id is required")
 	}
 	switch req.Kind {
@@ -182,6 +182,8 @@ func buildInteractiveReply(req InteractiveReplyRequest) (*waE2E.Message, error) 
 			SelectedIndex:       &idx,
 			ContextInfo:         replyContext(req),
 		}}, nil
+	case "flow":
+		return buildFlowReply(req)
 	case "native_flow":
 		name, params := req.Name, req.ParamsJSON
 		if name == "" {
@@ -207,7 +209,7 @@ func buildInteractiveReply(req InteractiveReplyRequest) (*waE2E.Message, error) 
 			ContextInfo: replyContext(req),
 		}}, nil
 	}
-	return nil, fmt.Errorf("unknown kind %q (use button, list, template or native_flow)", req.Kind)
+	return nil, fmt.Errorf("unknown kind %q (use button, list, template, native_flow or flow)", req.Kind)
 }
 
 func replyContext(req InteractiveReplyRequest) *waE2E.ContextInfo {
