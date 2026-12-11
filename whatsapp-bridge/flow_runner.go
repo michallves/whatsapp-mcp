@@ -298,6 +298,33 @@ func missingRequiredFields(view *FlowScreenView, form map[string]any) []string {
 	return missing
 }
 
+// invalidOptionFields lists fields whose value is not one of the option ids
+// the screen offers, so a typo is caught before anything goes to the business.
+func invalidOptionFields(view *FlowScreenView, form map[string]any) []string {
+	var invalid []string
+	for _, f := range view.Fields {
+		v, ok := form[f.Name]
+		if !ok || v == nil || len(f.Options) == 0 {
+			continue
+		}
+		allowed := make(map[string]bool, len(f.Options))
+		for _, o := range f.Options {
+			allowed[o.ID] = true
+		}
+		values := []any{v}
+		if arr, isArr := v.([]any); isArr {
+			values = arr
+		}
+		for _, item := range values {
+			if !allowed[flowString(item)] {
+				invalid = append(invalid, f.Name)
+				break
+			}
+		}
+	}
+	return invalid
+}
+
 // flowBizJID is the business id in the form WhatsApp Web sends it.
 func flowBizJID(jid string) string {
 	return strings.Replace(jid, "@s.whatsapp.net", "@c.us", 1)
@@ -568,6 +595,9 @@ func runFlowStep(ctx context.Context, req FlowStepRequest, send func(params map[
 	}
 	if missing := missingRequiredFields(view, req.Form); len(missing) > 0 {
 		return nil, fmt.Errorf("required fields missing: %s", strings.Join(missing, ", "))
+	}
+	if invalid := invalidOptionFields(view, req.Form); len(invalid) > 0 {
+		return nil, fmt.Errorf("values not among the offered options: %s", strings.Join(invalid, ", "))
 	}
 	if view.action == nil {
 		return nil, fmt.Errorf("screen %s has no button to press", req.Screen)
