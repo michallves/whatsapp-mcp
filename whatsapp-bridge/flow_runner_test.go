@@ -119,6 +119,22 @@ func TestMissingRequiredFields(t *testing.T) {
 	}
 }
 
+func TestInvalidOptionFields(t *testing.T) {
+	view := &FlowScreenView{Fields: []FlowField{
+		{Name: "poltrona", Type: "RadioButtonsGroup", Options: []FlowOption{{ID: "1"}, {ID: "2"}}},
+		{Name: "extras", Type: "CheckboxGroup", Options: []FlowOption{{ID: "a"}, {ID: "b"}}},
+		{Name: "nome", Type: "TextInput"},
+	}}
+	ok := map[string]any{"poltrona": "2", "extras": []any{"a", "b"}, "nome": "Ana"}
+	if got := invalidOptionFields(view, ok); len(got) != 0 {
+		t.Errorf("got %v", got)
+	}
+	bad := map[string]any{"poltrona": "9", "extras": []any{"a", "z"}}
+	if got := invalidOptionFields(view, bad); len(got) != 2 {
+		t.Errorf("got %v", got)
+	}
+}
+
 // fakeFlowServer plays web.whatsapp.com (flow JSON), graph.whatsapp.com
 // (flow metadata + endpoint proxy) and the business endpoint behind it.
 type fakeFlowServer struct {
