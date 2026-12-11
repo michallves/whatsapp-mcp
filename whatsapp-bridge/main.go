@@ -2716,6 +2716,87 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	}))
 
+	mux.HandleFunc("/api/flow/data", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req FlowDataRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Variables) == 0 {
+			http.Error(w, "variables is required", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		resp, err := client.DangerousInternals().SendMexIQ(ctx, flowDataQueryID, req.Variables)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		_, _ = w.Write(resp)
+	}))
+
+	// WhatsApp Flows: open the form a "[Flow N]" message points to, then
+	// press its button screen by screen (see flow_runner.go).
+	flowHandler := func(submit bool) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var req FlowStepRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Recipient == "" || req.FlowID == "" || req.FlowToken == "" {
+				http.Error(w, "recipient, flow_id and flow_token are required", http.StatusBadRequest)
+				return
+			}
+			chatJID, err := resolveRecipientJID(client, req.Recipient)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			bizJID := chatJID
+			if chatJID.Server == types.HiddenUserServer {
+				if pn, err := client.Store.LIDs.GetPNForLID(r.Context(), chatJID); err == nil && !pn.IsEmpty() {
+					bizJID = pn
+				}
+			}
+			req.BizJID = flowBizJID(bizJID.ToNonAD().String())
+			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+			defer cancel()
+			var res *FlowStepResult
+			if submit {
+				res, err = runFlowStep(ctx, req, func(params map[string]any) error {
+					b, err := json.Marshal(params)
+					if err != nil {
+						return err
+					}
+					msg, err := buildFlowReply(InteractiveReplyRequest{
+						Recipient: req.Recipient, Kind: "flow", OptionID: req.FlowToken,
+						MessageID: req.MessageID, SenderJID: req.SenderJID, ParamsJSON: string(b),
+					})
+					if err != nil {
+						return err
+					}
+					_, err = client.SendMessage(context.Background(), chatJID, msg)
+					return err
+				})
+			} else {
+				res, err = openFlow(ctx, req)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err != nil {
+				w.WriteHeader(http.StatusBadGateway)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(res)
+		})
+	}
+	mux.HandleFunc("/api/flow/open", flowHandler(false))
+	mux.HandleFunc("/api/flow/submit", flowHandler(true))
+
 	// Handler for downloading media
 	mux.HandleFunc("/api/download", auth(func(w http.ResponseWriter, r *http.Request) {
 		// Only allow POST requests

@@ -128,6 +128,8 @@ var guardSendPaths = map[string]bool{
 	"/api/react":             true,
 	"/api/typing":            true,
 	"/api/interactive-reply": true,
+	"/api/flow/open":         true,
+	"/api/flow/submit":       true,
 	"/api/delete-message":    true,
 	"/api/edit-message":      true,
 	"/api/send-poll":         true,

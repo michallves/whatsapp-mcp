@@ -75,6 +75,9 @@ from whatsapp import (
     mark_messages_read as whatsapp_mark_messages_read,
 )
 from whatsapp import (
+    open_flow as whatsapp_open_flow,
+)
+from whatsapp import (
     search_contacts as whatsapp_search_contacts,
 )
 from whatsapp import (
@@ -97,6 +100,9 @@ from whatsapp import (
 )
 from whatsapp import (
     stage_image_bytes as whatsapp_stage_image_bytes,
+)
+from whatsapp import (
+    submit_flow as whatsapp_submit_flow,
 )
 
 # Initialize FastMCP server. Env-var handling is deferred to the __main__ block
@@ -681,22 +687,89 @@ def reply_to_interactive(
     Args:
         recipient: Chat JID of the conversation
         kind: "button" (legacy buttons), "list" (list row), "template" (template quick
-              reply) or "native_flow" (quick_reply / list from native-flow messages; most
-              modern business bots)
-        option_id: The id shown in the marker of the chosen option
+              reply), "native_flow" (quick_reply / list from native-flow messages; most
+              modern business bots) or "flow" (submit a WhatsApp Flow form)
+        option_id: The id shown in the marker of the chosen option; for kind="flow", the
+                   flow_token shown in the "[Flow N]" marker
         title: The visible text of the chosen option
         message_id: ID of the interactive message being answered (recommended)
         sender_jid: JID of that message's sender (needed in groups)
         index: Button index, only for kind="template"
         name: native_flow only; response name (default "quick_reply")
-        params_json: native_flow only; raw response params, overrides the default
-                     {"display_text","id"} payload. Does not open or fill WhatsApp Flow
-                     forms; Flows must be completed on the phone.
+        params_json: native_flow: raw response params, overrides the default
+                     {"display_text","id"} payload. flow: JSON object with the form fields
+                     to submit (the flow_token is added from option_id).
+
+    WhatsApp Flows ("[Flow N]" markers): use open_flow and submit_flow, which open the
+    form and fill it screen by screen. kind="flow" sends raw fields without checking them.
     """
     success, status_message = whatsapp_send_interactive_reply(
         recipient, kind, option_id, title, message_id, sender_jid, index, name, params_json
     )
     return {"success": success, "message": status_message}
+
+
+@mcp.tool()
+def open_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str = "",
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Open a WhatsApp Flow form (the "CLIQUE AQUI" button of a "[Flow N]" message).
+
+    Does what tapping the button does on the phone: downloads the form, and shows
+    the screen with its texts, the fields to fill (name, type, label, required,
+    options with ids) and the button. Nothing is sent to the chat.
+
+    Args:
+        recipient: Chat JID of the business
+        flow_id: flow_id from the "[Flow N]" marker
+        flow_token: flow_token from the "[Flow N]" marker
+        screen: "tela=" from the marker; empty lets the business choose the first screen
+        data: "dados=" from the marker (JSON object); values shown as "<omitido...>" can be left out
+
+    Returns {"screen": {...}, "data": {...}}. Answer it with submit_flow.
+    """
+    ok, result = whatsapp_open_flow(recipient, flow_id, flow_token, screen, data)
+    return {"success": ok, **result}
+
+
+@mcp.tool()
+def submit_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str,
+    form: dict[str, Any] | None = None,
+    data: dict[str, Any] | None = None,
+    message_id: str = "",
+    sender_jid: str = "",
+) -> dict[str, Any]:
+    """Fill the current screen of a WhatsApp Flow and press its button.
+
+    Use the field names from open_flow (or from the previous submit_flow) as keys of
+    form; for options use the option id, for multi-select (ChipsSelector, CheckboxGroup)
+    a list of ids, for dates "YYYY-MM-DD".
+
+    The result is either the next screen ({"screen", "data"}: call submit_flow again with
+    that screen and pass that data back) or {"completed": true}, when the form was sent to
+    the chat like the phone does. "error_message" means the business rejected the input:
+    fix it and submit the same screen again.
+
+    Args:
+        recipient: Chat JID of the business
+        flow_id: flow_id from the "[Flow N]" marker
+        flow_token: flow_token from the "[Flow N]" marker
+        screen: id of the screen being answered
+        form: field values for this screen
+        data: the "data" returned with this screen by open_flow/submit_flow
+        message_id: ID of the "[Flow N]" message (quoted in the final answer)
+        sender_jid: sender of that message (needed in groups)
+    """
+    ok, result = whatsapp_submit_flow(recipient, flow_id, flow_token, screen, form, data, message_id, sender_jid)
+    return {"success": ok, **result}
 
 
 @mcp.tool()
