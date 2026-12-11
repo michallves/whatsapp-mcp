@@ -1751,6 +1751,64 @@ def send_interactive_reply(
         return False, f"Request error: {e}"
 
 
+def _flow_request(path: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    if not payload.get("recipient") or not payload.get("flow_id") or not payload.get("flow_token"):
+        return False, {"error": "recipient, flow_id and flow_token are required"}
+    try:
+        response = requests.post(f"{WHATSAPP_API_BASE_URL}{path}", json=payload, headers=_bridge_headers(), timeout=90)
+    except requests.RequestException as e:
+        return False, {"error": f"Request error: {e}"}
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"error": response.text}
+    if response.status_code == 200:
+        return True, body
+    if "error" not in body:
+        body = {"error": f"HTTP {response.status_code} - {response.text}"}
+    return False, body
+
+
+def open_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str = "",
+    data: dict[str, Any] | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Open the WhatsApp Flow form a "[Flow N]" message points to and describe its screen."""
+    return _flow_request(
+        "/flow/open",
+        {"recipient": recipient, "flow_id": flow_id, "flow_token": flow_token, "screen": screen, "data": data or {}},
+    )
+
+
+def submit_flow(
+    recipient: str,
+    flow_id: str,
+    flow_token: str,
+    screen: str,
+    form: dict[str, Any] | None = None,
+    data: dict[str, Any] | None = None,
+    message_id: str = "",
+    sender_jid: str = "",
+) -> tuple[bool, dict[str, Any]]:
+    """Fill a Flow screen and press its button (next screen, or the form is sent)."""
+    return _flow_request(
+        "/flow/submit",
+        {
+            "recipient": recipient,
+            "flow_id": flow_id,
+            "flow_token": flow_token,
+            "screen": screen,
+            "form": form or {},
+            "data": data or {},
+            "message_id": message_id,
+            "sender_jid": sender_jid,
+        },
+    )
+
+
 def _media_roots() -> list[str]:
     """Directories the bridge may read outbound files from (same rule as the bridge)."""
     env = os.getenv("WHATSAPP_MEDIA_ROOTS", "").strip()

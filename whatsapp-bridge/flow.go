@@ -41,7 +41,7 @@ func describeFlowButton(n int, p map[string]any) string {
 			lines = append(lines, "tela="+screen)
 		}
 		if data, ok := payload["data"]; ok {
-			if b, err := json.Marshal(data); err == nil && string(b) != "{}" && string(b) != "null" {
+			if b, err := json.Marshal(omitLongFlowValues(data)); err == nil && string(b) != "{}" && string(b) != "null" {
 				d := string(b)
 				if len([]rune(d)) > maxFlowDataChars {
 					d = string([]rune(d)[:maxFlowDataChars]) + "…"
@@ -50,8 +50,34 @@ func describeFlowButton(n int, p map[string]any) string {
 			}
 		}
 	}
-	lines = append(lines, "(formulário WhatsApp Flow: a bridge não abre as telas; responder com kind=flow só funciona se você souber os campos que a empresa espera)")
+	lines = append(lines, "(formulário WhatsApp Flow: abra com open_flow usando flow_id, flow_token, tela e dados acima, e responda tela a tela com submit_flow)")
 	return strings.Join(lines, "\n")
+}
+
+// maxFlowValueChars caps each string inside the Flow data shown in the chat;
+// longer values are base64 images (seat maps, banners) that only waste space.
+const maxFlowValueChars = 500
+
+func omitLongFlowValues(v any) any {
+	switch t := v.(type) {
+	case string:
+		if n := len([]rune(t)); n > maxFlowValueChars {
+			return fmt.Sprintf("<omitido: %d caracteres>", n)
+		}
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			out[k] = omitLongFlowValues(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, val := range t {
+			out[i] = omitLongFlowValues(val)
+		}
+		return out
+	}
+	return v
 }
 
 // buildFlowReply builds the completion message a phone sends when the user
