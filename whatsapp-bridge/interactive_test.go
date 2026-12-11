@@ -50,3 +50,40 @@ func TestBuildInteractiveReply(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+func TestDescribeFlowButtonShowsTokenAndData(t *testing.T) {
+	params := `{"flow_cta":"CLIQUE AQUI","flow_id":"123","flow_token":"tok-1","mode":"published","flow_action":"navigate","flow_action_payload":{"screen":"ROTAS","data":{"rotas":[{"id":"r1","title":"Canindé → Fortaleza"}]}}}`
+	msg := &waE2E.Message{InteractiveMessage: &waE2E.InteractiveMessage{
+		InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
+			NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{Buttons: []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
+				{Name: proto.String("galaxy_message"), ButtonParamsJSON: proto.String(params)},
+			}},
+		},
+	}}
+	got := extractTextContent(msg)
+	for _, want := range []string{"flow_id=123", "flow_token=tok-1", "ação=navigate", "tela=ROTAS", `"id":"r1"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}
+
+func TestBuildFlowReply(t *testing.T) {
+	m, err := buildFlowReply(InteractiveReplyRequest{Kind: "flow", OptionID: "tok-1", ParamsJSON: `{"rota":"r1"}`, MessageID: "M1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nf := m.GetInteractiveResponseMessage().GetNativeFlowResponseMessage()
+	if nf.GetName() != "galaxy_message" || !strings.Contains(nf.GetParamsJSON(), `"flow_token":"tok-1"`) || !strings.Contains(nf.GetParamsJSON(), `"rota":"r1"`) {
+		t.Errorf("unexpected %s %s", nf.GetName(), nf.GetParamsJSON())
+	}
+	if m.GetInteractiveResponseMessage().GetContextInfo().GetStanzaID() != "M1" {
+		t.Error("missing quote")
+	}
+	if _, err := buildFlowReply(InteractiveReplyRequest{Kind: "flow", ParamsJSON: `{"rota":"r1"}`}); err == nil {
+		t.Error("expected error without token")
+	}
+	if _, err := buildFlowReply(InteractiveReplyRequest{Kind: "flow", OptionID: "t", ParamsJSON: `[1]`}); err == nil {
+		t.Error("expected error for non-object params")
+	}
+}
