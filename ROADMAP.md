@@ -1,6 +1,6 @@
 # Roadmap
 
-This document defines what this fork (`verygoodplugins/whatsapp-mcp`) optimizes for, what it explicitly does **not** want to become, and how to propose changes that fit.
+This document defines what this project (`michallves/whatsapp-mcp`) optimizes for, what it explicitly does **not** want to become, and how to propose changes that fit.
 
 > If your idea isn't on the "in scope" list, that doesn't mean it's bad — it usually means it belongs in a downstream fork or a separate companion project.
 
@@ -51,7 +51,7 @@ These areas accept new PRs and issues. Bugfixes here are always welcome.
 
 ## Out of scope
 
-These are not goals of this fork. PRs implementing them will likely be closed with a polite redirect.
+These are not goals of this project. PRs implementing them will likely be closed with a polite redirect.
 
 - **Multi-account / multi-tenant.** One process, one paired device. Run multiple instances if you need multiple accounts.
 - **Hosted SaaS / multi-user web UI.**
