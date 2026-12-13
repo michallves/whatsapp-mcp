@@ -7,14 +7,11 @@
 
 A Model Context Protocol (MCP) server for WhatsApp, enabling Claude to read and send WhatsApp messages.
 
-> Originally created by [Luke Harries](https://github.com/lharries/whatsapp-mcp). Maintained by [Very Good Plugins](https://verygoodplugins.com/?utm_source=github).
+> Maintained by [Michael Alves](https://github.com/michallves). Based on [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp) (MIT).
 
-## What this fork changes
+## What this project adds
 
-This is an independent copy of [verygoodplugins/whatsapp-mcp](https://github.com/verygoodplugins/whatsapp-mcp)
-(itself a fork of [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp)), kept under the
-original MIT license. Everything in the upstream README below still applies; this section lists what
-was added on top.
+On top of the original WhatsApp MCP, this project adds the features below. It keeps the original MIT license and notices (see [LICENSE](LICENSE)).
 
 | Change | Where |
 |---|---|
@@ -131,13 +128,6 @@ bridge does what WhatsApp Web does when the button is tapped:
 `open_flow` returns the screen with its fields (name, type, label, required, options) and `submit_flow`
 returns the next screen or `{"completed": true}`. Base64 images in the Flow data are left out of message
 text and screens. Both endpoints follow `WHATSAPP_SEND_ALLOWLIST`.
-
-### Syncing with upstream
-
-```bash
-git remote add upstream https://github.com/verygoodplugins/whatsapp-mcp.git
-git fetch upstream && git merge upstream/main
-```
 
 <p align="center">
   <a href="https://github.com/user-attachments/assets/9475af1d-2369-4315-9ccc-823dba2c5c32"><strong>Watch the WhatsApp MCP demo video</strong></a>
@@ -1248,11 +1238,9 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 ## Credits & History
 
-This project is a maintained fork of [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp), originally created by [Luke Harries](https://github.com/lharries).
+This project builds on [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp), originally created by [Luke Harries](https://github.com/lharries), and on later maintenance by Very Good Plugins, all under the MIT license.
 
-**Why we forked:** The original repository hasn't been updated since April 2025. We needed continued maintenance, bug fixes, and new features for production use.
-
-**Highlights since the fork:**
+**Highlights:**
 
 - `/api/typing`, `/api/health`, and webhook forwarding (with reply context + image media)
 - Auto-download of incoming media with collision-safe filenames
@@ -1276,7 +1264,6 @@ And to Luke for creating the original project. See [CONTRIBUTING.md](CONTRIBUTIN
 
 ## Links
 
-- [Very Good Plugins](https://verygoodplugins.com/?utm_source=github)
 - [MCP Specification](https://modelcontextprotocol.io/)
 - [whatsmeow](https://github.com/tulir/whatsmeow) - WhatsApp Web API library for Go
 - [FastMCP](https://github.com/jlowin/fastmcp) - Fast Model Context Protocol implementation
