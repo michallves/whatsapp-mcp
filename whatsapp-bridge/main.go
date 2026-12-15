@@ -2340,6 +2340,20 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 
 	// Download the media using whatsmeow client
 	mediaData, err := downloadMediaData(client, downloader)
+	if err != nil && isExpiredMediaError(err) {
+		fmt.Printf("Media expired on the server, asking the phone to resend %s...\n", messageID)
+		newPath, retryErr := requestMediaFromPhone(client, messageStore, messageID, chatJID, mediaKey)
+		if retryErr != nil {
+			err = fmt.Errorf("%v; %v", err, retryErr)
+		} else {
+			downloader.DirectPath = newPath
+			downloader.URL = "https://mmg.whatsapp.net" + newPath
+			mediaData, err = downloadMediaData(client, downloader)
+			if err == nil {
+				_, _ = messageStore.db.Exec("UPDATE messages SET url = ? WHERE id = ? AND chat_jid = ?", downloader.URL, messageID, chatJID)
+			}
+		}
+	}
 	if err != nil {
 		return false, "", "", "", fmt.Errorf("failed to download media: %v", err)
 	}
@@ -3068,6 +3082,8 @@ func main() {
 	// Setup event handling for messages and history sync
 	client.AddEventHandler(func(evt interface{}) {
 		switch v := evt.(type) {
+		case *events.MediaRetry:
+			deliverMediaRetry(v)
 		case *events.Message:
 			// Process regular messages
 			handleMessage(client, messageStore, v, logger)
