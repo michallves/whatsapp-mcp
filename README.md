@@ -1252,14 +1252,6 @@ This project builds on [lharries/whatsapp-mcp](https://github.com/lharries/whats
 
 The full release-by-release list lives in [CHANGELOG.md](CHANGELOG.md).
 
-**Recent contributors** (huge thanks):
-
-- [@edmenendez](https://github.com/edmenendez) — call capture (#39), full-history flag (#37), caption surfacing (#42), media filename collisions (#40), download race fix (#41), LID matching (#43), contact resolution via whatsmeow store (#30)
-- [@davidsimoes](https://github.com/davidsimoes) — `StreamReplaced` recovery (#27)
-- [@davidggphy](https://github.com/davidggphy) — LID → phone JID consistency (#12)
-- [@maikol-solis](https://github.com/maikol-solis) — bridge run command fix (#23)
-- [@DeetBot](https://github.com/DeetBot) — `anyio` cancel-scope pin (#44)
-
 And to Luke for creating the original project. See [CONTRIBUTING.md](CONTRIBUTING.md) if you'd like to join in.
 
 ## Links
