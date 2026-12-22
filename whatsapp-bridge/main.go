@@ -2455,6 +2455,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 
 	// Polls, contact cards, stickers, events and Pix (see rich_messages.go)
 	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
+	registerPollVoteEndpoint(mux, auth, client, messageStore)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {
