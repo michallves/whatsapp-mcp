@@ -295,6 +295,9 @@ func ensureMessageStoreSchema(db *sql.DB) error {
 	if err := ensureColumn(db, "messages", "quoted_message_id", "TEXT"); err != nil {
 		return fmt.Errorf("failed to ensure messages.quoted_message_id column: %w", err)
 	}
+	if err := ensureLabelsSchema(db); err != nil {
+		return fmt.Errorf("failed to ensure label tables: %w", err)
+	}
 	if err := ensureRichMessageSchema(db); err != nil {
 		return fmt.Errorf("failed to ensure poll and event tables: %w", err)
 	}
@@ -2361,6 +2364,20 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 
 	// Download the media using whatsmeow client
 	mediaData, err := downloadMediaData(client, downloader)
+	if err != nil && isExpiredMediaError(err) {
+		fmt.Printf("Media expired on the server, asking the phone to resend %s...\n", messageID)
+		newPath, retryErr := requestMediaFromPhone(client, messageStore, messageID, chatJID, mediaKey)
+		if retryErr != nil {
+			err = fmt.Errorf("%v; %v", err, retryErr)
+		} else {
+			downloader.DirectPath = newPath
+			downloader.URL = "https://mmg.whatsapp.net" + newPath
+			mediaData, err = downloadMediaData(client, downloader)
+			if err == nil {
+				_, _ = messageStore.db.Exec("UPDATE messages SET url = ? WHERE id = ? AND chat_jid = ?", downloader.URL, messageID, chatJID)
+			}
+		}
+	}
 	if err != nil {
 		return false, "", "", "", fmt.Errorf("failed to download media: %v", err)
 	}
@@ -2441,6 +2458,10 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 
 	// Polls, contact cards, stickers, events and Pix (see rich_messages.go)
 	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
+	registerOrderPixEndpoint(mux, auth, client, messageStore)
+	registerPollVoteEndpoint(mux, auth, client, messageStore)
+	registerAccountActionEndpoints(mux, auth, client, messageStore)
+	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -3173,10 +3194,15 @@ func main() {
 	// Setup event handling for messages and history sync
 	client.AddEventHandler(func(evt interface{}) {
 		switch v := evt.(type) {
+		case *events.MediaRetry:
+			deliverMediaRetry(v)
 		case *events.Message:
 			// Process regular messages
 			handleMessage(client, messageStore, v, logger)
 			emitGatewayMessage(client, v)
+			if !gatewayEventsEnabled() && hasReadableOrder(v.Message) {
+				go storeOrderItems(client, messageStore, v)
+			}
 			emitGatewayLIDMap(v.Info)
 
 		case *events.UndecryptableMessage:
@@ -3260,7 +3286,11 @@ func main() {
 				logger.Warnf("Failed to mark call terminated: %v", err)
 			} else {
 				logger.Infof("Call terminated: id=%s reason=%q", v.CallID, v.Reason)
+				emitGatewayMissedCall(messageStore, v)
 			}
+
+		case *events.LabelEdit, *events.LabelAssociationChat:
+			handleLabelEvent(messageStore, v)
 
 		case *events.ChatPresence:
 			emitGatewayPresence(v)
