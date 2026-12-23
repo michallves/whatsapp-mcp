@@ -316,6 +316,14 @@ func ownCatalogJID(client *whatsmeow.Client) (types.JID, error) {
 	return client.Store.ID.ToNonAD(), nil
 }
 
+// catalogOwnerID is how WhatsApp names the account in catalog changes: the private id when the session has one.
+func catalogOwnerID(client *whatsmeow.Client, phone types.JID) types.JID {
+	if client.Store.LID.IsEmpty() {
+		return phone
+	}
+	return client.Store.LID.ToNonAD()
+}
+
 type catalogPageReader func(after string) (map[string]json.RawMessage, error)
 
 func readCatalogPages(root string, read catalogPageReader) (products []catalogProduct, truncated bool, err error) {
@@ -414,7 +422,7 @@ func saveCatalogProduct(ctx context.Context, client *whatsmeow.Client, req catal
 	if product.Images, err = resolveCatalogImages(ctx, client, product.Images); err != nil {
 		return catalogProduct{}, err
 	}
-	input := map[string]any{"biz_jid": own.String(), "width": 100, "height": 100, "product_info": catalogProductInfo(product)}
+	input := map[string]any{"biz_jid": catalogOwnerID(client, own).String(), "width": 100, "height": 100, "product_info": catalogProductInfo(product)}
 	if req.ID != "" {
 		input["product_id"] = req.ID
 	}
@@ -445,7 +453,7 @@ func deleteCatalogProducts(ctx context.Context, client *whatsmeow.Client, ids []
 		return 0, err
 	}
 	data, err := ownerCatalogGraphQL(ctx, client, docDeleteProduct, func(token catalogToken) map[string]any {
-		return map[string]any{"input": map[string]any{"biz_jid": own.String(), "product_ids": ids, "actor_id": token.actorID}}
+		return map[string]any{"input": map[string]any{"biz_jid": catalogOwnerID(client, own).String(), "product_ids": ids, "actor_id": token.actorID}}
 	})
 	if err != nil {
 		return 0, err
