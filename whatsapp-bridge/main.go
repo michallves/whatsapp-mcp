@@ -2458,6 +2458,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 
 	// Polls, contact cards, stickers, events and Pix (see rich_messages.go)
 	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
+	registerOrderPixEndpoint(mux, auth, client, messageStore)
 	registerPollVoteEndpoint(mux, auth, client, messageStore)
 	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
 
