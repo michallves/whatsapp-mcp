@@ -183,6 +183,7 @@ func emitGatewayMessage(client *whatsmeow.Client, v *events.Message) {
 				fmt.Printf("gateway media download %s failed: %v\n", v.Info.ID, err)
 			}
 		}
+		attachOrderDetails(client, v, data)
 		postGatewayEvent(gatewayEvent{Event: "messages.upsert", Instance: gatewayInstanceName(), Data: data})
 	}()
 }
