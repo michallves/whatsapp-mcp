@@ -59,3 +59,27 @@ func TestOrderPixBuildsTheCodeFromTheCity(t *testing.T) {
 		t.Fatalf("got %q want %q (%v)", req.Code, want, err)
 	}
 }
+
+func TestOrderPixFlowType(t *testing.T) {
+	for input, want := range map[string]any{"": nil, "appswitch": "APPSWITCH", "COPYPASTE": "COPYPASTE"} {
+		req := orderPixSample(t)
+		req.FlowType = input
+		keyType, err := validateOrderPix(&req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var params map[string]any
+		if err := json.Unmarshal([]byte(orderPixParams(req, keyType)), &params); err != nil {
+			t.Fatal(err)
+		}
+		pix := params["payment_settings"].([]any)[0].(map[string]any)["pix_dynamic_code"].(map[string]any)
+		if pix["flow_type"] != want {
+			t.Fatalf("%q: got %v, want %v", input, pix["flow_type"], want)
+		}
+	}
+	req := orderPixSample(t)
+	req.FlowType = "OTHER"
+	if _, err := validateOrderPix(&req); err == nil {
+		t.Fatal("unknown flow_type must be refused")
+	}
+}

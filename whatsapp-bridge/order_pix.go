@@ -36,6 +36,9 @@ type OrderPixRequest struct {
 	City         string         `json:"city,omitempty"`
 	TotalCents   int64          `json:"total_cents"`
 	Items        []OrderPixItem `json:"items"`
+	// FlowType APPSWITCH offers "Pay with Pix", which opens the buyer's bank app.
+	// Buyers who cannot use it get the copy button from the same message.
+	FlowType string `json:"flow_type"`
 }
 
 func validateOrderPix(req *OrderPixRequest) (string, error) {
@@ -45,6 +48,10 @@ func validateOrderPix(req *OrderPixRequest) (string, error) {
 	req.Text = strings.TrimSpace(req.Text)
 	if req.Key == "" || req.MerchantName == "" || req.Text == "" {
 		return "", fmt.Errorf("key, merchant_name and text are required")
+	}
+	req.FlowType = strings.ToUpper(strings.TrimSpace(req.FlowType))
+	if req.FlowType != "" && req.FlowType != "APPSWITCH" && req.FlowType != "COPYPASTE" {
+		return "", fmt.Errorf("flow_type must be APPSWITCH or COPYPASTE")
 	}
 	if !orderPixReference.MatchString(req.ReferenceID) {
 		return "", fmt.Errorf("reference_id must have 1 to 25 letters or digits")
@@ -96,6 +103,12 @@ func orderPixParams(req OrderPixRequest, keyType string) string {
 			"name":        it.Name, "amount": money(it.AmountCents), "quantity": it.Quantity,
 		})
 	}
+	pix := map[string]string{
+		"code": req.Code, "merchant_name": req.MerchantName, "key": req.Key, "key_type": keyType,
+	}
+	if req.FlowType != "" {
+		pix["flow_type"] = req.FlowType
+	}
 	raw, _ := json.Marshal(map[string]any{
 		"reference_id": req.ReferenceID,
 		"type":         "physical-goods",
@@ -103,10 +116,8 @@ func orderPixParams(req OrderPixRequest, keyType string) string {
 		"currency":     "BRL",
 		"total_amount": money(req.TotalCents),
 		"payment_settings": []map[string]any{{
-			"type": "pix_dynamic_code",
-			"pix_dynamic_code": map[string]string{
-				"code": req.Code, "merchant_name": req.MerchantName, "key": req.Key, "key_type": keyType,
-			},
+			"type":             "pix_dynamic_code",
+			"pix_dynamic_code": pix,
 		}},
 		"order": map[string]any{
 			"status": "pending", "order_type": "ORDER", "subtotal": money(req.TotalCents), "items": items,
