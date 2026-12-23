@@ -3051,7 +3051,7 @@ func main() {
 	flag.Parse()
 
 	// Set up logger with DEBUG level for more detailed logging
-	logger := waLog.Stdout("Client", "DEBUG", true)
+	logger := waLog.Logger(businessSecretLogger{Logger: waLog.Stdout("Client", "DEBUG", true), inbox: catalogNonces})
 	logger.Infof("Starting WhatsApp client...")
 
 	logger.Infof("%s", webhookStartupMessage(forwardSelfMessages))

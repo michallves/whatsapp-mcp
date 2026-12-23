@@ -2,7 +2,8 @@ package main
 
 // WhatsApp Business catalog.
 //
-//   GET  /api/catalog[?jid=]        -> {success, products, truncated}   (jid: another business; default: own)
+//   GET  /api/catalog[?jid=|?view=customer] -> {success, products, truncated}
+//        (default: own, with hidden products; jid: another business; view=customer: own as customers see it)
 //   POST /api/catalog/product       {id?, name, description, price1000, currency, retailer_id, url, hidden, images}
 //                                   -> {success, product}               (with id: only the given fields change)
 //   POST /api/catalog/delete        {ids}                               -> {success, deleted}
@@ -23,12 +24,10 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
-	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/types"
 )
 
 const (
-	catalogNamespace    = "w:biz:catalog"
 	catalogPageSize     = 50
 	maxCatalogPages     = 20
 	maxCatalogImages    = 10
@@ -53,16 +52,17 @@ type catalogImage struct {
 }
 
 type catalogProduct struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Price1000   int64          `json:"price1000"`
-	Currency    string         `json:"currency"`
-	RetailerID  string         `json:"retailer_id"`
-	URL         string         `json:"url"`
-	Hidden      bool           `json:"hidden"`
-	Status      string         `json:"status"`
-	Images      []catalogImage `json:"images"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Price1000     int64          `json:"price1000"`
+	SalePrice1000 int64          `json:"sale_price1000,omitempty"`
+	Currency      string         `json:"currency"`
+	RetailerID    string         `json:"retailer_id"`
+	URL           string         `json:"url"`
+	Hidden        bool           `json:"hidden"`
+	Status        string         `json:"status"`
+	Images        []catalogImage `json:"images"`
 }
 
 type catalogProductRequest struct {
@@ -77,39 +77,62 @@ type catalogProductRequest struct {
 	Images      *[]catalogImage `json:"images"`
 }
 
-func textNode(tag, value string) waBinary.Node {
-	return waBinary.Node{Tag: tag, Content: []byte(value)}
+type graphQLCatalogProduct struct {
+	ID          string `json:"id"`
+	RetailerID  string `json:"retailer_id"`
+	IsHidden    any    `json:"is_hidden"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	URL         string `json:"url"`
+	Currency    string `json:"currency"`
+	Price       any    `json:"price"`
+	SalePrice   *struct {
+		Price any `json:"price"`
+	} `json:"sale_price"`
+	StatusInfo *struct {
+		Status string `json:"status"`
+	} `json:"status_info"`
+	Media *struct {
+		Images []struct {
+			Original  string `json:"original_image_url"`
+			Requested string `json:"request_image_url"`
+		} `json:"images"`
+	} `json:"media"`
 }
 
-func childText(n waBinary.Node, tag string) string {
-	child, ok := n.GetOptionalChildByTag(tag)
-	if !ok {
-		return ""
-	}
-	switch v := child.Content.(type) {
-	case []byte:
-		return string(v)
-	case string:
-		return v
-	}
-	return ""
+type graphQLCatalogPage struct {
+	Catalog *struct {
+		Products []graphQLCatalogProduct `json:"products"`
+		Paging   *struct {
+			After string `json:"after"`
+		} `json:"paging"`
+	} `json:"product_catalog"`
 }
 
-func parseCatalogProduct(n waBinary.Node) catalogProduct {
-	price, _ := strconv.ParseInt(childText(n, "price"), 10, 64)
+func thousandths(value any) int64 {
+	if value == nil {
+		return 0
+	}
+	n, _ := strconv.ParseInt(fmt.Sprint(value), 10, 64)
+	return n
+}
+
+func (g graphQLCatalogProduct) product() catalogProduct {
 	p := catalogProduct{
-		ID: childText(n, "id"), Name: childText(n, "name"), Description: childText(n, "description"),
-		Price1000: price, Currency: childText(n, "currency"), RetailerID: childText(n, "retailer_id"),
-		URL: childText(n, "url"), Hidden: fmt.Sprint(n.Attrs["is_hidden"]) == "true", Images: []catalogImage{},
+		ID: g.ID, Name: g.Name, Description: g.Description, Price1000: thousandths(g.Price), Currency: g.Currency,
+		RetailerID: g.RetailerID, URL: g.URL, Hidden: fmt.Sprint(g.IsHidden) == "true", Images: []catalogImage{},
 	}
-	if status, ok := n.GetOptionalChildByTag("status_info"); ok {
-		p.Status = childText(status, "status")
+	if g.SalePrice != nil {
+		p.SalePrice1000 = thousandths(g.SalePrice.Price)
 	}
-	if media, ok := n.GetOptionalChildByTag("media"); ok {
-		for _, image := range media.GetChildrenByTag("image") {
-			link := childText(image, "original_image_url")
+	if g.StatusInfo != nil {
+		p.Status = g.StatusInfo.Status
+	}
+	if g.Media != nil {
+		for _, image := range g.Media.Images {
+			link := image.Original
 			if link == "" {
-				link = childText(image, "request_image_url")
+				link = image.Requested
 			}
 			if link != "" {
 				p.Images = append(p.Images, catalogImage{URL: link})
@@ -119,59 +142,62 @@ func parseCatalogProduct(n waBinary.Node) catalogProduct {
 	return p
 }
 
-func parseCatalogPage(resp *waBinary.Node) (products []catalogProduct, next string, err error) {
-	catalog, ok := resp.GetOptionalChildByTag("product_catalog")
-	if !ok {
+func parseCatalogPage(data map[string]json.RawMessage, root string) (products []catalogProduct, next string, err error) {
+	var page graphQLCatalogPage
+	raw, ok := data[root]
+	if !ok || string(raw) == "null" {
 		return nil, "", errors.New("unexpected catalog answer from WhatsApp")
 	}
-	for _, n := range catalog.GetChildrenByTag("product") {
-		products = append(products, parseCatalogProduct(n))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&page); err != nil {
+		return nil, "", errors.New("unexpected catalog answer from WhatsApp")
 	}
-	if paging, ok := catalog.GetOptionalChildByTag("paging"); ok {
-		next = childText(paging, "after")
+	if page.Catalog == nil {
+		return nil, "", nil
+	}
+	for _, p := range page.Catalog.Products {
+		products = append(products, p.product())
+	}
+	if page.Catalog.Paging != nil {
+		next = page.Catalog.Paging.After
 	}
 	return products, next, nil
 }
 
-func catalogPageNode(jid types.JID, after string) waBinary.Node {
-	content := []waBinary.Node{
-		textNode("limit", strconv.Itoa(catalogPageSize)), textNode("width", "100"), textNode("height", "100"),
+func catalogPageVariables(jid types.JID, after string, owner bool) map[string]any {
+	catalog := map[string]any{
+		"jid": jid.String(), "allow_shop_source": "ALLOWSHOPSOURCE_TRUE",
+		"width": "100", "height": "100", "limit": strconv.Itoa(catalogPageSize),
+		"variant_thumbnail_width": nil, "variant_thumbnail_height": nil,
 	}
 	if after != "" {
-		content = append(content, textNode("after", after))
+		catalog["after"] = after
 	}
-	return waBinary.Node{
-		Tag:     "product_catalog",
-		Attrs:   waBinary.Attrs{"jid": jid, "allow_shop_source": "true"},
-		Content: content,
+	request := map[string]any{"product_catalog": catalog}
+	if owner {
+		catalog["allow_shop_source"] = true
+		catalog["belongs_to"] = map[string]any{}
+		request["platform"] = "WEB"
 	}
+	return map[string]any{"request": request}
 }
 
-func catalogProductNode(p catalogProduct) waBinary.Node {
-	content := []waBinary.Node{}
-	if p.ID != "" {
-		content = append(content, textNode("id", p.ID))
-	}
-	content = append(content, textNode("name", p.Name), textNode("description", p.Description))
-	if p.RetailerID != "" {
-		content = append(content, textNode("retailer_id", p.RetailerID))
-	}
-	if p.URL != "" {
-		content = append(content, textNode("url", p.URL))
-	}
-	images := []waBinary.Node{}
+func catalogProductInfo(p catalogProduct) map[string]any {
+	images := []map[string]string{}
 	for _, image := range p.Images {
-		images = append(images, waBinary.Node{Tag: "image", Content: []waBinary.Node{textNode("url", image.URL)}})
+		images = append(images, map[string]string{"url": image.URL})
 	}
-	content = append(content, waBinary.Node{Tag: "media", Content: images})
+	info := map[string]any{"name": p.Name, "media": map[string]any{"image": images}, "is_hidden": p.Hidden}
+	for key, value := range map[string]string{"description": p.Description, "url": p.URL, "retailer_id": p.RetailerID} {
+		if value != "" {
+			info[key] = value
+		}
+	}
 	if p.Price1000 > 0 {
-		content = append(content, textNode("price", strconv.FormatInt(p.Price1000, 10)), textNode("currency", p.Currency))
+		info["price"], info["currency"] = strconv.FormatInt(p.Price1000, 10), p.Currency
 	}
-	return waBinary.Node{
-		Tag:     "product",
-		Attrs:   waBinary.Attrs{"is_hidden": strconv.FormatBool(p.Hidden)},
-		Content: content,
-	}
+	return info
 }
 
 func mergeCatalogProduct(current catalogProduct, req catalogProductRequest) (catalogProduct, error) {
@@ -283,12 +309,6 @@ func postCatalogImage(ctx context.Context, target string, data []byte) (string, 
 	return catalogMediaHost + out.DirectPath, nil
 }
 
-func catalogIQ(ctx context.Context, client *whatsmeow.Client, kind whatsmeow.DangerousInfoQueryType, content waBinary.Node) (*waBinary.Node, error) {
-	return client.DangerousInternals().SendIQ(ctx, whatsmeow.DangerousInfoQuery{
-		Namespace: catalogNamespace, Type: kind, To: types.ServerJID, Content: []waBinary.Node{content},
-	})
-}
-
 func ownCatalogJID(client *whatsmeow.Client) (types.JID, error) {
 	if client.Store == nil || client.Store.ID == nil || !isBusinessPlatform(client.Store.Platform) {
 		return types.EmptyJID, errNoCatalogAccount
@@ -296,15 +316,17 @@ func ownCatalogJID(client *whatsmeow.Client) (types.JID, error) {
 	return client.Store.ID.ToNonAD(), nil
 }
 
-func readCatalog(ctx context.Context, client *whatsmeow.Client, jid types.JID) (products []catalogProduct, truncated bool, err error) {
+type catalogPageReader func(after string) (map[string]json.RawMessage, error)
+
+func readCatalogPages(root string, read catalogPageReader) (products []catalogProduct, truncated bool, err error) {
 	products = []catalogProduct{}
 	after := ""
 	for page := 0; page < maxCatalogPages; page++ {
-		resp, err := catalogIQ(ctx, client, "get", catalogPageNode(jid, after))
+		data, err := read(after)
 		if err != nil {
 			return nil, false, err
 		}
-		found, next, err := parseCatalogPage(resp)
+		found, next, err := parseCatalogPage(data, root)
 		if err != nil {
 			return nil, false, err
 		}
@@ -315,6 +337,28 @@ func readCatalog(ctx context.Context, client *whatsmeow.Client, jid types.JID) (
 		after = next
 	}
 	return products, true, nil
+}
+
+// readPublicCatalog sees what a customer sees: hidden and refused products stay out.
+func readPublicCatalog(ctx context.Context, jid types.JID) ([]catalogProduct, bool, error) {
+	return readCatalogPages("xwa_product_catalog_get_product_catalog", func(after string) (map[string]json.RawMessage, error) {
+		return postCatalogGraphQL(ctx, flowCatalogURL, "", map[string]any{
+			"access_token": flowCatalogAccessToken, "doc_id": docPublicCatalog, "lang": "en_US",
+			"variables": catalogPageVariables(jid, after, false),
+		})
+	})
+}
+
+func readOwnCatalog(ctx context.Context, client *whatsmeow.Client) ([]catalogProduct, bool, error) {
+	own, err := ownCatalogJID(client)
+	if err != nil {
+		return nil, false, err
+	}
+	return readCatalogPages("xfb_whatsapp_catalog", func(after string) (map[string]json.RawMessage, error) {
+		return ownerCatalogGraphQL(ctx, client, docOwnCatalog, func(catalogToken) map[string]any {
+			return catalogPageVariables(own, after, true)
+		})
+	})
 }
 
 func resolveCatalogImages(ctx context.Context, client *whatsmeow.Client, given []catalogImage) ([]catalogImage, error) {
@@ -347,10 +391,10 @@ func saveCatalogProduct(ctx context.Context, client *whatsmeow.Client, req catal
 	if err != nil {
 		return catalogProduct{}, err
 	}
-	current, action := catalogProduct{}, "product_catalog_add"
+	current, doc, root := catalogProduct{}, docAddProduct, "xfb_whatsapp_catalog_add_product"
 	if req.ID != "" {
-		action = "product_catalog_edit"
-		products, _, err := readCatalog(ctx, client, own)
+		doc, root = docEditProduct, "xfb_whatsapp_catalog_edit_product"
+		products, _, err := readOwnCatalog(ctx, client)
 		if err != nil {
 			return catalogProduct{}, err
 		}
@@ -370,44 +414,49 @@ func saveCatalogProduct(ctx context.Context, client *whatsmeow.Client, req catal
 	if product.Images, err = resolveCatalogImages(ctx, client, product.Images); err != nil {
 		return catalogProduct{}, err
 	}
-	resp, err := catalogIQ(ctx, client, "set", waBinary.Node{
-		Tag: action, Attrs: waBinary.Attrs{"v": "1"},
-		Content: []waBinary.Node{catalogProductNode(product), textNode("width", "100"), textNode("height", "100")},
+	input := map[string]any{"biz_jid": own.String(), "width": 100, "height": 100, "product_info": catalogProductInfo(product)}
+	if req.ID != "" {
+		input["product_id"] = req.ID
+	}
+	data, err := ownerCatalogGraphQL(ctx, client, doc, func(token catalogToken) map[string]any {
+		return map[string]any{"input": map[string]any{"product": input, "actor_id": token.actorID}}
 	})
 	if err != nil {
 		return catalogProduct{}, err
 	}
-	answer, ok := resp.GetOptionalChildByTag(action, "product")
-	if !ok {
-		return catalogProduct{}, errors.New("WhatsApp did not return the saved product")
-	}
-	return parseCatalogProduct(answer), nil
+	return savedCatalogProduct(data, root)
 }
 
-func catalogDeleteNode(ids []string) waBinary.Node {
-	products := []waBinary.Node{}
-	for _, id := range ids {
-		products = append(products, waBinary.Node{Tag: "product", Content: []waBinary.Node{textNode("id", id)}})
+func savedCatalogProduct(data map[string]json.RawMessage, root string) (catalogProduct, error) {
+	var answer struct {
+		Product *graphQLCatalogProduct `json:"product"`
 	}
-	return waBinary.Node{Tag: "product_catalog_delete", Attrs: waBinary.Attrs{"v": "1"}, Content: products}
+	if err := json.Unmarshal(data[root], &answer); err != nil || answer.Product == nil || answer.Product.ID == "" {
+		return catalogProduct{}, errors.New("WhatsApp did not return the saved product")
+	}
+	return answer.Product.product(), nil
 }
 
 func deleteCatalogProducts(ctx context.Context, client *whatsmeow.Client, ids []string) (int, error) {
 	catalogMu.Lock()
 	defer catalogMu.Unlock()
-	if _, err := ownCatalogJID(client); err != nil {
-		return 0, err
-	}
-	resp, err := catalogIQ(ctx, client, "set", catalogDeleteNode(ids))
+	own, err := ownCatalogJID(client)
 	if err != nil {
 		return 0, err
 	}
-	answer, ok := resp.GetOptionalChildByTag("product_catalog_delete")
-	if !ok {
+	data, err := ownerCatalogGraphQL(ctx, client, docDeleteProduct, func(token catalogToken) map[string]any {
+		return map[string]any{"input": map[string]any{"biz_jid": own.String(), "product_ids": ids, "actor_id": token.actorID}}
+	})
+	if err != nil {
+		return 0, err
+	}
+	var answer struct {
+		Deleted *int `json:"deleted_count"`
+	}
+	if err := json.Unmarshal(data["xfb_whatsapp_catalog_delete_product"], &answer); err != nil || answer.Deleted == nil {
 		return 0, errors.New("unexpected delete answer from WhatsApp")
 	}
-	deleted, _ := strconv.Atoi(fmt.Sprint(answer.Attrs["deleted_count"]))
-	return deleted, nil
+	return *answer.Deleted, nil
 }
 
 func writeCatalogError(w http.ResponseWriter, err error) {
@@ -443,19 +492,23 @@ func registerCatalogEndpoints(mux *http.ServeMux, auth func(http.HandlerFunc) ht
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), catalogTimeout)
 		defer cancel()
-		var jid types.JID
+		var products []catalogProduct
+		var truncated bool
 		var err error
-		if raw := strings.TrimSpace(r.URL.Query().Get("jid")); raw != "" {
-			jid, err = resolveRecipientJID(client, raw)
-			jid = jid.ToNonAD()
+		query := r.URL.Query()
+		if raw := strings.TrimSpace(query.Get("jid")); raw != "" {
+			var jid types.JID
+			if jid, err = resolveRecipientJID(client, raw); err == nil {
+				products, truncated, err = readPublicCatalog(ctx, jid.ToNonAD())
+			}
+		} else if query.Get("view") == "customer" {
+			var own types.JID
+			if own, err = ownCatalogJID(client); err == nil {
+				products, truncated, err = readPublicCatalog(ctx, own)
+			}
 		} else {
-			jid, err = ownCatalogJID(client)
+			products, truncated, err = readOwnCatalog(ctx, client)
 		}
-		if err != nil {
-			writeCatalogError(w, err)
-			return
-		}
-		products, truncated, err := readCatalog(ctx, client, jid)
 		if err != nil {
 			writeCatalogError(w, err)
 			return
