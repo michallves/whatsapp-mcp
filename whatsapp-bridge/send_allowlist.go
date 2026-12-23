@@ -138,6 +138,8 @@ var guardSendPaths = map[string]bool{
 	"/api/send-sticker":      true,
 	"/api/send-event":        true,
 	"/api/send-pix":          true,
+	"/api/send-buttons":      true,
+	"/api/chat-label":        true,
 	"/api/poll-results":      true,
 	"/api/event-responses":   true,
 }

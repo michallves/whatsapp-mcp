@@ -295,6 +295,9 @@ func ensureMessageStoreSchema(db *sql.DB) error {
 	if err := ensureColumn(db, "messages", "quoted_message_id", "TEXT"); err != nil {
 		return fmt.Errorf("failed to ensure messages.quoted_message_id column: %w", err)
 	}
+	if err := ensureLabelsSchema(db); err != nil {
+		return fmt.Errorf("failed to ensure label tables: %w", err)
+	}
 	if err := ensureRichMessageSchema(db); err != nil {
 		return fmt.Errorf("failed to ensure poll and event tables: %w", err)
 	}
@@ -2456,6 +2459,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	// Polls, contact cards, stickers, events and Pix (see rich_messages.go)
 	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
 	registerPollVoteEndpoint(mux, auth, client, messageStore)
+	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -3194,6 +3198,9 @@ func main() {
 			// Process regular messages
 			handleMessage(client, messageStore, v, logger)
 			emitGatewayMessage(client, v)
+			if !gatewayEventsEnabled() && hasReadableOrder(v.Message) {
+				go storeOrderItems(client, messageStore, v)
+			}
 			emitGatewayLIDMap(v.Info)
 
 		case *events.UndecryptableMessage:
@@ -3277,7 +3284,11 @@ func main() {
 				logger.Warnf("Failed to mark call terminated: %v", err)
 			} else {
 				logger.Infof("Call terminated: id=%s reason=%q", v.CallID, v.Reason)
+				emitGatewayMissedCall(messageStore, v)
 			}
+
+		case *events.LabelEdit, *events.LabelAssociationChat:
+			handleLabelEvent(messageStore, v)
 
 		case *events.ChatPresence:
 			emitGatewayPresence(v)

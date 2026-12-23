@@ -241,6 +241,9 @@ func describeRichMessage(msg *waE2E.Message) string {
 	if ev := msg.GetEventMessage(); ev != nil {
 		return describeEvent(ev)
 	}
+	if order := msg.GetOrderMessage(); order != nil {
+		return describeOrder(order)
+	}
 	return ""
 }
 
