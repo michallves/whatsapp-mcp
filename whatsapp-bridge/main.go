@@ -2463,6 +2463,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	registerAccountActionEndpoints(mux, auth, client, messageStore)
 	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
 	registerCatalogEndpoints(mux, auth, client)
+	registerCollectionEndpoints(mux, auth, client)
 	registerBusinessProfileEndpoint(mux, auth, client)
 
 	// Health check endpoint

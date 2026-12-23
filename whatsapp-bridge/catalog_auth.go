@@ -243,6 +243,16 @@ type graphQLError struct {
 	Code    int    `json:"code"`
 }
 
+// graphQLRefusal is an answer in which WhatsApp says why it refused the request.
+type graphQLRefusal struct {
+	message string
+	code    int
+}
+
+func (e *graphQLRefusal) Error() string {
+	return fmt.Sprintf("WhatsApp refused the catalog request: %s (code %d)", e.message, e.code)
+}
+
 func postCatalogGraphQL(ctx context.Context, target, device string, body map[string]any) (map[string]json.RawMessage, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -290,7 +300,7 @@ func parseGraphQLAnswer(status int, raw []byte) (map[string]json.RawMessage, err
 		}
 	}
 	if len(answer.Errors) > 0 {
-		return nil, fmt.Errorf("WhatsApp refused the catalog request: %s (code %d)", answer.Errors[0].Message, answer.Errors[0].Code)
+		return nil, &graphQLRefusal{message: answer.Errors[0].Message, code: answer.Errors[0].Code}
 	}
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("catalog request returned status %d", status)
