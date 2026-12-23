@@ -61,6 +61,7 @@ type WebhookPayload struct {
 	QuotedSender    string   `json:"quotedSender,omitempty"`
 	QuotedContent   string   `json:"quotedContent,omitempty"`
 	QuotedIsFromMe  *bool    `json:"quotedIsFromMe,omitempty"`
+	ButtonID        string   `json:"buttonId,omitempty"`
 	MentionedJIDs   []string `json:"mentionedJids,omitempty"`
 	// Media fields - populated when the message contains an image attachment
 	MessageID     string `json:"messageId,omitempty"`
@@ -201,7 +202,12 @@ func SendWebhook(sender, content, chatJID string, isFromMe bool, quotedMessageId
 // SendWebhookWithMessageID sends a text-only message and preserves the native
 // WhatsApp message ID in the payload for downstream idempotency.
 func SendWebhookWithMessageID(sender, content, chatJID string, isFromMe bool, quotedMessageId, quotedSender, quotedContent string, quotedIsFromMe *bool, mentionedJIDs []string, messageID string) {
-	sendWebhookPayload(WebhookPayload{
+	SendTextWebhook(sender, content, chatJID, isFromMe, quotedMessageId, quotedSender, quotedContent, quotedIsFromMe, mentionedJIDs, messageID, nil)
+}
+
+// SendTextWebhook also reports which button was tapped when the message answers one.
+func SendTextWebhook(sender, content, chatJID string, isFromMe bool, quotedMessageId, quotedSender, quotedContent string, quotedIsFromMe *bool, mentionedJIDs []string, messageID string, reply *buttonReply) {
+	payload := WebhookPayload{
 		Sender:          sender,
 		Content:         content,
 		ChatJID:         chatJID,
@@ -212,7 +218,11 @@ func SendWebhookWithMessageID(sender, content, chatJID string, isFromMe bool, qu
 		QuotedIsFromMe:  quotedIsFromMe,
 		MentionedJIDs:   mentionedJIDs,
 		MessageID:       messageID,
-	})
+	}
+	if reply != nil {
+		payload.ButtonID = reply.ID
+	}
+	sendWebhookPayload(payload)
 }
 
 // SendWebhookWithMedia sends a message to the webhook endpoint including base64-encoded
