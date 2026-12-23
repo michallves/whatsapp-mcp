@@ -10,6 +10,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import Field
 
+import account_actions
 import media_preview
 import rich_messages
 import transcription
@@ -519,6 +520,121 @@ def get_poll_results(message_id: str) -> dict[str, Any]:
         message_id: ID of the poll message (from send_poll or list_messages)
     """
     return rich_messages.poll_results(message_id)
+
+
+@mcp.tool()
+def vote_poll(message_id: str, options: list[str], chat_jid: str = "") -> dict[str, Any]:
+    """Vote on a WhatsApp poll (enquete) as this account, in any chat or group.
+
+    The vote replaces the previous one of this account. An empty list removes the vote.
+    Read the options first with get_poll_results.
+
+    Args:
+        message_id: ID of the poll message (from list_messages or send_poll)
+        options: Names of every option chosen; more than one only when the poll accepts it
+        chat_jid: Chat of the poll; empty = the chat where it was stored
+    """
+    return account_actions.vote_poll(message_id, options, chat_jid)
+
+
+@mcp.tool()
+def respond_event(message_id: str, response: str, extra_guests: int = 0, chat_jid: str = "") -> dict[str, Any]:
+    """Answer a WhatsApp event invitation as this account.
+
+    Args:
+        message_id: ID of the event message (from list_messages or send_event)
+        response: going, not_going or maybe
+        extra_guests: How many people come along, when the event allows it
+        chat_jid: Chat of the event; empty = the chat where it was stored
+    """
+    return account_actions.respond_event(message_id, response, extra_guests, chat_jid)
+
+
+@mcp.tool()
+def send_buttons(recipient: str, text: str, buttons: list[str], footer: str = "") -> dict[str, Any]:
+    """Send a message with up to 3 quick reply buttons. The tap comes back as a normal reply.
+
+    Unofficial on linked devices: some WhatsApp versions may not draw the buttons. Prefer send_poll when it matters.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID
+        text: The message
+        buttons: 1 to 3 short labels (up to 20 characters)
+        footer: Optional small text under the message
+    """
+    return account_actions.send_buttons(recipient, text, buttons, footer)
+
+
+@mcp.tool()
+def send_location(
+    recipient: str, latitude: float, longitude: float, name: str = "", address: str = ""
+) -> dict[str, Any]:
+    """Send a native location card with a map pin.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID
+        latitude: Decimal degrees, like -3.7319
+        longitude: Decimal degrees, like -38.5267
+        name: Optional place name
+        address: Optional address line
+    """
+    return account_actions.send_location(recipient, latitude, longitude, name, address)
+
+
+@mcp.tool()
+def send_order_pix(
+    recipient: str,
+    text: str,
+    items: list[dict[str, Any]],
+    key: str,
+    key_type: str,
+    merchant_name: str,
+    city: str,
+    reference: str,
+) -> dict[str, Any]:
+    """Send a Pix charge with the order summary: items, total and a button that copies the code with the amount.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID (person)
+        text: Message shown on the card, like "Pedido 123"
+        items: List of {name, quantity, price}; price is the unit price in reais
+        key: The Pix key of who receives
+        key_type: CPF, CNPJ, EMAIL, PHONE or EVP (random key)
+        merchant_name: Name of who receives
+        city: City of who receives
+        reference: Order identifier, 1 to 25 letters or digits
+    """
+    return account_actions.send_order_pix(recipient, text, items, key, key_type, merchant_name, city, reference)
+
+
+@mcp.tool()
+def list_labels() -> dict[str, Any]:
+    """List the chat labels (etiquetas) of a WhatsApp Business account."""
+    return account_actions.list_labels()
+
+
+@mcp.tool()
+def set_chat_label(recipient: str, label: str = "", remove: list[str] | None = None) -> dict[str, Any]:
+    """Add a label (etiqueta) to a chat and/or remove others. WhatsApp Business accounts only.
+
+    Args:
+        recipient: Phone number or JID of the chat
+        label: Label to add; it is created when it does not exist
+        remove: Names of the labels to take off
+    """
+    return account_actions.set_chat_label(recipient, label, remove)
+
+
+@mcp.tool()
+def set_chat_state(recipient: str, action: str, mute_hours: int = 0) -> dict[str, Any]:
+    """Archive, pin or mute a chat of this account, or undo it.
+
+    Args:
+        recipient: Phone number or JID of the chat
+        action: archive, unarchive, pin, unpin, mute or unmute
+        mute_hours: For mute: 8, 168 (a week)...; 0 = always
+    """
+    return account_actions.set_chat_state(recipient, action, mute_hours)
 
 
 @mcp.tool()

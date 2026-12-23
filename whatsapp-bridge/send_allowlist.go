@@ -134,6 +134,8 @@ var guardSendPaths = map[string]bool{
 	"/api/edit-message":      true,
 	"/api/send-poll":         true,
 	"/api/vote-poll":         true,
+	"/api/respond-event":     true,
+	"/api/chat-state":        true,
 	"/api/send-contact":      true,
 	"/api/send-sticker":      true,
 	"/api/send-event":        true,

@@ -33,6 +33,7 @@ type OrderPixRequest struct {
 	Key          string         `json:"key"`
 	KeyType      string         `json:"key_type"`
 	MerchantName string         `json:"merchant_name"`
+	City         string         `json:"city,omitempty"`
 	TotalCents   int64          `json:"total_cents"`
 	Items        []OrderPixItem `json:"items"`
 }
@@ -47,6 +48,13 @@ func validateOrderPix(req *OrderPixRequest) (string, error) {
 	}
 	if !orderPixReference.MatchString(req.ReferenceID) {
 		return "", fmt.Errorf("reference_id must have 1 to 25 letters or digits")
+	}
+	if req.Code == "" && req.City != "" {
+		code, err := buildPixBRCode(req.Key, req.MerchantName, req.City, req.ReferenceID, req.TotalCents)
+		if err != nil {
+			return "", err
+		}
+		req.Code = code
 	}
 	if !validBRCode(req.Code) {
 		return "", fmt.Errorf("code is not a valid BR Code")

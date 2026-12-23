@@ -2460,6 +2460,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	registerRichMessageEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
 	registerOrderPixEndpoint(mux, auth, client, messageStore)
 	registerPollVoteEndpoint(mux, auth, client, messageStore)
+	registerAccountActionEndpoints(mux, auth, client, messageStore)
 	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
 
 	// Health check endpoint

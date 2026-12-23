@@ -69,6 +69,10 @@ func pollCreatorCandidates(req PollVoteRequest, chat, ownPN, ownLID types.JID) (
 		}
 		return own, nil
 	}
+	if user := strings.TrimSpace(req.SenderJID); user != "" && !strings.Contains(user, "@") {
+		// The message table keeps only the user part, which may be a LID or a phone.
+		return []types.JID{types.NewJID(user, types.HiddenUserServer), types.NewJID(user, types.DefaultUserServer)}, nil
+	}
 	if strings.TrimSpace(req.SenderJID) != "" {
 		sender, err := types.ParseJID(req.SenderJID)
 		if err != nil || sender.User == "" {
@@ -80,6 +84,17 @@ func pollCreatorCandidates(req PollVoteRequest, chat, ownPN, ownLID types.JID) (
 		return nil, errors.New("sender_jid is required for group polls when from_me is false")
 	}
 	return []types.JID{chat.ToNonAD()}, nil
+}
+
+func creatorsOf(client *whatsmeow.Client, recipient, sender string, fromMe bool) ([]types.JID, error) {
+	if !strings.Contains(recipient, "@") {
+		recipient += "@" + types.DefaultUserServer
+	}
+	chat, err := types.ParseJID(recipient)
+	if err != nil {
+		return nil, errors.New("invalid recipient")
+	}
+	return pollCreatorCandidates(PollVoteRequest{SenderJID: sender, FromMe: fromMe}, chat, client.Store.GetJID(), client.Store.GetLID())
 }
 
 func castPollVote(ctx context.Context, client *whatsmeow.Client, store *MessageStore, req PollVoteRequest, creators []types.JID, chosen []string) (sentRich, error) {
@@ -154,16 +169,7 @@ func registerPollVoteEndpoint(mux *http.ServeMux, auth func(http.HandlerFunc) ht
 			bad(http.StatusServiceUnavailable, "not connected to WhatsApp")
 			return
 		}
-		recipient := req.Recipient
-		if !strings.Contains(recipient, "@") {
-			recipient += "@" + types.DefaultUserServer
-		}
-		chat, err := types.ParseJID(recipient)
-		if err != nil {
-			bad(http.StatusBadRequest, "invalid recipient")
-			return
-		}
-		creators, err := pollCreatorCandidates(req, chat, client.Store.GetJID(), client.Store.GetLID())
+		creators, err := creatorsOf(client, req.Recipient, req.SenderJID, req.FromMe)
 		if err != nil {
 			bad(http.StatusBadRequest, err.Error())
 			return

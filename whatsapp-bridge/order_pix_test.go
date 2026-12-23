@@ -50,3 +50,12 @@ func TestOrderPixRefusesWrongCharge(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderPixBuildsTheCodeFromTheCity(t *testing.T) {
+	req := orderPixSample(t)
+	want := req.Code
+	req.Code, req.City = "", "FORTALEZA"
+	if _, err := validateOrderPix(&req); err != nil || req.Code != want {
+		t.Fatalf("got %q want %q (%v)", req.Code, want, err)
+	}
+}
