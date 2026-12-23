@@ -2462,6 +2462,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	registerPollVoteEndpoint(mux, auth, client, messageStore)
 	registerAccountActionEndpoints(mux, auth, client, messageStore)
 	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
+	registerInteractiveCardEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {

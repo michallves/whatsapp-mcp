@@ -122,6 +122,7 @@ def threaded_tool():
 
     return register
 
+
 PreviewDimension = Annotated[
     int,
     Field(
@@ -551,18 +552,51 @@ def respond_event(message_id: str, response: str, extra_guests: int = 0, chat_ji
 
 
 @mcp.tool()
-def send_buttons(recipient: str, text: str, buttons: list[str], footer: str = "") -> dict[str, Any]:
-    """Send a message with up to 3 quick reply buttons. The tap comes back as a normal reply.
+def send_buttons(
+    recipient: str, text: str, buttons: list[str], footer: str = "", media_path: str = ""
+) -> dict[str, Any]:
+    """Send a message with quick reply buttons, optionally with a photo on top. The tap comes back as a normal reply.
 
-    Unofficial on linked devices: some WhatsApp versions may not draw the buttons. Prefer send_poll when it matters.
+    Unofficial on linked devices: more than 3 buttons may not be drawn by every WhatsApp version.
 
     Args:
         recipient: Phone number with country code (no +) or a JID
         text: The message
-        buttons: 1 to 3 short labels (up to 20 characters)
+        buttons: 1 to 10 short labels (up to 20 characters); prefer up to 3
         footer: Optional small text under the message
+        media_path: Optional photo (absolute path inside the outbox)
     """
-    return account_actions.send_buttons(recipient, text, buttons, footer)
+    return account_actions.send_buttons(recipient, text, buttons, footer, media_path)
+
+
+@mcp.tool()
+def send_cards(recipient: str, text: str, cards: list[dict[str, Any]]) -> dict[str, Any]:
+    """Send 2 to 10 swipeable cards, each with a photo, a short text and its own buttons.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID
+        text: The message above the cards
+        cards: Each one {"media_path": photo inside the outbox, "text": up to 160 characters, "buttons": [labels]};
+            every card needs the same number of buttons (1 to 3)
+    """
+    return account_actions.send_cards(recipient, text, cards)
+
+
+@mcp.tool()
+def send_catalog_link(
+    recipient: str, phone: str, text: str = "", title: str = "", description: str = "", media_path: str = ""
+) -> dict[str, Any]:
+    """Send the catalog card of a WhatsApp Business account.
+
+    Args:
+        recipient: Phone number with country code (no +) or a JID
+        phone: Number of the business that owns the catalog, with country code
+        text: Optional message before the link
+        title: Optional card title
+        description: Optional card description
+        media_path: Optional card photo (absolute path inside the outbox)
+    """
+    return account_actions.send_catalog_link(recipient, phone, text, title, description, media_path)
 
 
 @mcp.tool()
