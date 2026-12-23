@@ -71,17 +71,58 @@ def respond_event(message_id: str, response: str, extra_guests: int = 0, chat_ji
     return _post("respond-event", {**origin, "response": response, "extra_guests": extra_guests})
 
 
-def send_buttons(recipient: str, text: str, buttons: list[str], footer: str = "") -> dict[str, Any]:
-    labels = [b.strip() for b in buttons or [] if b and b.strip()]
-    if not recipient or not (text or "").strip() or not labels:
+def _reply_buttons(labels: list[str], prefix: str = "") -> list[dict[str, str]]:
+    return [
+        {"id": f"{prefix}{label.strip()}", "text": label.strip()} for label in labels or [] if label and label.strip()
+    ]
+
+
+def send_buttons(
+    recipient: str, text: str, buttons: list[str], footer: str = "", media_path: str = ""
+) -> dict[str, Any]:
+    replies = _reply_buttons(buttons)
+    if not recipient or not (text or "").strip() or not replies:
         return _error("recipient, text and at least one button are required")
+    payload: dict[str, Any] = {
+        "recipient": recipient,
+        "body": text.strip(),
+        "footer": footer.strip(),
+        "buttons": replies,
+    }
+    if media_path:
+        payload["media_path"] = media_path
+    return _post("send-buttons", payload)
+
+
+def send_cards(recipient: str, text: str, cards: list[dict[str, Any]]) -> dict[str, Any]:
+    if not recipient or not (text or "").strip() or len(cards or []) < 2:
+        return _error("recipient, text and at least two cards are required")
+    built = []
+    for number, card in enumerate(cards, start=1):
+        body = str(card.get("text") or "").strip()
+        photo = str(card.get("media_path") or "").strip()
+        replies = _reply_buttons(card.get("buttons") or [], f"{number}:")
+        if not body or not photo or not replies:
+            return _error(f"card {number} needs text, media_path and at least one button")
+        built.append({"body": body, "media_path": photo, "buttons": replies})
+    return _post("send-carousel", {"recipient": recipient, "body": text.strip(), "cards": built})
+
+
+def send_catalog_link(
+    recipient: str, phone: str, text: str = "", title: str = "", description: str = "", media_path: str = ""
+) -> dict[str, Any]:
+    digits = "".join(c for c in phone or "" if c.isdigit())
+    if not recipient or not digits:
+        return _error("recipient and the store phone are required")
     return _post(
-        "send-buttons",
+        "send-catalog-link",
         {
             "recipient": recipient,
-            "body": text.strip(),
-            "footer": footer.strip(),
-            "buttons": [{"id": label, "text": label} for label in labels],
+            "phone": digits,
+            "text": text.strip(),
+            "title": title.strip(),
+            "description": description.strip(),
+            "media_path": media_path,
         },
     )
 

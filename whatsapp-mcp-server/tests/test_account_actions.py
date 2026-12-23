@@ -89,3 +89,29 @@ def test_labels_and_chat_state_validation(bridge):
     assert not account_actions.set_chat_state("55", "delete")["success"]
     account_actions.set_chat_state("55", "mute", 8)
     assert bridge == [("chat-state", {"recipient": "55", "action": "mute", "mute_hours": 8})]
+
+
+def test_buttons_with_photo(bridge):
+    account_actions.send_buttons("55", "Buquê", ["Eu quero esse"], media_path="/out/a.jpg")
+    assert bridge[0][1]["media_path"] == "/out/a.jpg"
+
+
+def test_cards_get_one_id_per_card(bridge):
+    card = {"media_path": "/out/a.jpg", "text": "Buquê", "buttons": ["Eu quero esse"]}
+    account_actions.send_cards("55", "Olha", [card, card])
+    endpoint, payload = bridge[0]
+    assert endpoint == "send-carousel"
+    assert [c["buttons"][0]["id"] for c in payload["cards"]] == ["1:Eu quero esse", "2:Eu quero esse"]
+
+
+def test_cards_refuse_what_cannot_be_drawn(bridge):
+    card = {"media_path": "/out/a.jpg", "text": "Buquê", "buttons": ["Quero"]}
+    assert not account_actions.send_cards("55", "Olha", [card])["success"]
+    assert not account_actions.send_cards("55", "Olha", [card, {**card, "media_path": ""}])["success"]
+    assert bridge == []
+
+
+def test_catalog_link_keeps_only_digits(bridge):
+    account_actions.send_catalog_link("55", "+55 (85) 99999-0000", title="Loja")
+    assert bridge[0][1]["phone"] == "5585999990000"
+    assert not account_actions.send_catalog_link("55", "")["success"]

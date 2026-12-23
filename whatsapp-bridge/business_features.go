@@ -4,14 +4,12 @@ package main
 // native reply buttons and chat labels.
 //
 //   POST /api/order-details  {order_id, token}                      -> {success, order}
-//   POST /api/send-buttons   {recipient, body, footer?, buttons}    -> {success, id}
 //   GET  /api/labels                                                -> {success, business, labels}
 //   POST /api/chat-label     {recipient, name, remove?}             -> {success, label_id}
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,11 +25,10 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	"google.golang.org/protobuf/proto"
 )
 
 const (
-	maxReplyButtons      = 3
+	maxReplyButtons      = 10
 	maxReplyButtonLength = 20
 	maxButtonsBodyLength = 1024
 	maxLabels            = 20
@@ -178,6 +175,7 @@ type ButtonsSendRequest struct {
 	Body      string        `json:"body"`
 	Footer    string        `json:"footer,omitempty"`
 	Buttons   []ReplyButton `json:"buttons"`
+	MediaPath string        `json:"media_path,omitempty"`
 }
 
 func buildReplyButtons(req ButtonsSendRequest) (*waE2E.Message, []waBinary.Node, error) {
@@ -185,49 +183,11 @@ func buildReplyButtons(req ButtonsSendRequest) (*waE2E.Message, []waBinary.Node,
 	if body == "" || utf8.RuneCountInString(body) > maxButtonsBodyLength {
 		return nil, nil, fmt.Errorf("body needs 1 to %d characters", maxButtonsBodyLength)
 	}
-	if len(req.Buttons) < 1 || len(req.Buttons) > maxReplyButtons {
-		return nil, nil, fmt.Errorf("a message needs 1 to %d buttons", maxReplyButtons)
+	buttons, err := quickReplyButtons(req.Buttons, maxReplyButtons)
+	if err != nil {
+		return nil, nil, err
 	}
-	ids, texts := map[string]bool{}, map[string]bool{}
-	buttons := []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{}
-	for i, b := range req.Buttons {
-		text := strings.TrimSpace(b.Text)
-		if text == "" || utf8.RuneCountInString(text) > maxReplyButtonLength {
-			return nil, nil, fmt.Errorf("button text needs 1 to %d characters", maxReplyButtonLength)
-		}
-		id := strings.TrimSpace(b.ID)
-		if id == "" {
-			id = "b" + strconv.Itoa(i+1)
-		}
-		if ids[id] || texts[text] {
-			return nil, nil, fmt.Errorf("duplicate button %q", text)
-		}
-		ids[id], texts[text] = true, true
-		params, _ := json.Marshal(map[string]string{"display_text": text, "id": id})
-		buttons = append(buttons, &waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
-			Name: proto.String("quick_reply"), ButtonParamsJSON: proto.String(string(params)),
-		})
-	}
-	card := &waE2E.InteractiveMessage{
-		Body: &waE2E.InteractiveMessage_Body{Text: proto.String(body)},
-		InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
-			Buttons: buttons, MessageParamsJSON: proto.String("{}"), MessageVersion: proto.Int32(1),
-		}},
-	}
-	if footer := strings.TrimSpace(req.Footer); footer != "" {
-		card.Footer = &waE2E.InteractiveMessage_Footer{Text: proto.String(footer)}
-	}
-	nodes := []waBinary.Node{{
-		Tag: "biz",
-		Content: []waBinary.Node{{
-			Tag:   "interactive",
-			Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
-			Content: []waBinary.Node{{
-				Tag: "native_flow", Attrs: waBinary.Attrs{"v": "9", "name": "mixed"},
-			}},
-		}},
-	}}
-	return &waE2E.Message{InteractiveMessage: card}, nodes, nil
+	return &waE2E.Message{InteractiveMessage: interactiveCard(body, req.Footer, nil, buttons)}, mixedFlowNodes(), nil
 }
 
 func describeButtons(req ButtonsSendRequest) string {
@@ -465,21 +425,6 @@ func registerBusinessFeatureEndpoints(mux *http.ServeMux, auth func(http.Handler
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "order": details})
-	}))
-
-	mux.HandleFunc("/api/send-buttons", auth(func(w http.ResponseWriter, r *http.Request) {
-		var req ButtonsSendRequest
-		if !decodeJSON(w, r, &req) {
-			return
-		}
-		msg, nodes, err := buildReplyButtons(req)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, richSendResult{Message: err.Error()})
-			return
-		}
-		sent, err := sendRichMessage(client, store, req.Recipient, msg, describeButtons(req), "interactive",
-			whatsmeow.SendRequestExtra{AdditionalNodes: &nodes})
-		writeRich(w, sent, err, "buttons")
 	}))
 
 	mux.HandleFunc("/api/labels", auth(func(w http.ResponseWriter, r *http.Request) {

@@ -295,6 +295,9 @@ func ensureMessageStoreSchema(db *sql.DB) error {
 	if err := ensureColumn(db, "messages", "quoted_message_id", "TEXT"); err != nil {
 		return fmt.Errorf("failed to ensure messages.quoted_message_id column: %w", err)
 	}
+	if err := ensureColumn(db, "messages", "button_id", "TEXT"); err != nil {
+		return fmt.Errorf("failed to ensure messages.button_id column: %w", err)
+	}
 	if err := ensureLabelsSchema(db); err != nil {
 		return fmt.Errorf("failed to ensure label tables: %w", err)
 	}
@@ -1118,6 +1121,9 @@ func extractTextContent(msg *waProto.Message) string {
 			return t
 		}
 	}
+	if reply := buttonReplyOf(msg); reply != nil && reply.Text != "" {
+		return reply.Text
+	}
 	if t := describeInteractive(msg); t != "" {
 		return t
 	}
@@ -1712,6 +1718,8 @@ func extractQuotedMessageInfo(msg *waProto.Message) (quotedMessageId string, quo
 		contextInfo = doc.GetContextInfo()
 	} else if aud := msg.GetAudioMessage(); aud != nil {
 		contextInfo = aud.GetContextInfo()
+	} else if reply := buttonReplyOf(msg); reply != nil {
+		contextInfo = reply.Context
 	}
 
 	if contextInfo == nil {
@@ -2056,6 +2064,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	// Extract quoted message info
 	quotedMessageId, quotedSender, quotedContent := extractQuotedMessageInfo(msg.Message)
 	mentionedJIDs := extractMentionedJIDs(msg.Message)
+	reply := buttonReplyOf(msg.Message)
 
 	// Skip if there's no content and no media
 	if content == "" && mediaType == "" {
@@ -2089,6 +2098,15 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		// downloads, which look the row up by ID and would only fail again.
 		logger.Errorf("Failed to store message %s in %s (webhook still sent, media not downloaded): %v",
 			msg.Info.ID, chatJID, err)
+	}
+
+	if reply != nil {
+		logger.Infof("Button reply %s kind=%s id=%q quoted=%s", msg.Info.ID, reply.Kind, reply.ID, quotedMessageId)
+		if stored {
+			if err := messageStore.setButtonID(msg.Info.ID, chatJID, reply.ID); err != nil {
+				logger.Warnf("Failed to store the tapped button: %v", err)
+			}
+		}
 	}
 
 	var quotedIsFromMe *bool
@@ -2164,7 +2182,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 				msg.Info.ID, mediaType, imageMimeType, filename, imageDownloadPath,
 			)
 		} else {
-			SendWebhookWithMessageID(sender, content, chatJID, msg.Info.IsFromMe, quotedMessageId, quotedSender, quotedContent, quotedIsFromMe, mentionedJIDs, msg.Info.ID)
+			SendTextWebhook(sender, content, chatJID, msg.Info.IsFromMe, quotedMessageId, quotedSender, quotedContent, quotedIsFromMe, mentionedJIDs, msg.Info.ID, reply)
 		}
 	}
 
@@ -2462,6 +2480,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	registerPollVoteEndpoint(mux, auth, client, messageStore)
 	registerAccountActionEndpoints(mux, auth, client, messageStore)
 	registerBusinessFeatureEndpoints(mux, auth, client, messageStore)
+	registerInteractiveCardEndpoints(mux, auth, client, messageStore, allowedMediaRoots)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {

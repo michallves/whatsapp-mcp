@@ -108,7 +108,7 @@ func TestReplyButtonsRejectWhatTheAppWouldNotShow(t *testing.T) {
 	bad := []ButtonsSendRequest{
 		{Body: " ", Buttons: []ReplyButton{{Text: "Sim"}}},
 		{Body: "x"},
-		{Body: "x", Buttons: []ReplyButton{{Text: "1"}, {Text: "2"}, {Text: "3"}, {Text: "4"}}},
+		{Body: "x", Buttons: []ReplyButton{{Text: "1"}, {Text: "2"}, {Text: "3"}, {Text: "4"}, {Text: "5"}, {Text: "6"}, {Text: "7"}, {Text: "8"}, {Text: "9"}, {Text: "10"}, {Text: "11"}}},
 		{Body: "x", Buttons: []ReplyButton{{Text: strings.Repeat("a", 21)}}},
 		{Body: "x", Buttons: []ReplyButton{{Text: "Sim"}, {Text: "Sim"}}},
 		{Body: "x", Buttons: []ReplyButton{{ID: "1", Text: "Sim"}, {ID: "1", Text: "Não"}}},
