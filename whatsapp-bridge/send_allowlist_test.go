@@ -49,6 +49,14 @@ func TestSendGuardMiddleware(t *testing.T) {
 	if c := do("/api/send", `{"recipient":"120363023619200265@g.us","message":"oi"}`); c != 403 {
 		t.Errorf("group send got %d", c)
 	}
+	for _, path := range []string{"/api/send-carousel", "/api/send-location"} {
+		if c := do(path, `{"recipient":"5585987654321"}`); c != 200 {
+			t.Errorf("allowed %s got %d", path, c)
+		}
+		if c := do(path, `{"recipient":"5585900000000"}`); c != 403 {
+			t.Errorf("foreign %s got %d", path, c)
+		}
+	}
 	if c := do("/api/send", `not json`); c != 403 {
 		t.Errorf("bad body got %d", c)
 	}
@@ -61,8 +69,8 @@ func TestSendGuardMiddleware(t *testing.T) {
 	if c := do("/api/react", `{"recipient":"5585900000000"}`); c != 403 {
 		t.Errorf("foreign react got %d", c)
 	}
-	if reached != 1 {
-		t.Errorf("handler reached %d times, want 1", reached)
+	if reached != 3 {
+		t.Errorf("handler reached %d times, want 3", reached)
 	}
 }
 
