@@ -302,3 +302,19 @@ func TestEventExternalLinkGoesToDescription(t *testing.T) {
 		t.Fatal("whatsapp call link must stay in joinLink")
 	}
 }
+
+func TestDescribeReceivedLocation(t *testing.T) {
+	pin := &waE2E.Message{LocationMessage: &waE2E.LocationMessage{
+		DegreesLatitude: proto.Float64(-4.97012), DegreesLongitude: proto.Float64(-39.01571),
+		Name: proto.String("Praça"), Address: proto.String("Rua A, 10"),
+	}}
+	if got := extractTextContent(pin); got != "[Localização: -4.970120,-39.015710] Praça, Rua A, 10" {
+		t.Fatalf("pin = %q", got)
+	}
+	live := &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+		DegreesLatitude: proto.Float64(1), DegreesLongitude: proto.Float64(2),
+	}}
+	if got := extractTextContent(live); got != "[Localização: 1.000000,2.000000]" {
+		t.Fatalf("live = %q", got)
+	}
+}
