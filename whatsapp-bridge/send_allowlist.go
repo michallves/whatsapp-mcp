@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +23,21 @@ import (
 // WHATSAPP_SEND_ALLOWLIST_FILE optionally names a file with extra contacts
 // (one per line or comma separated). It only widens a restricted instance,
 // never turns the lock off, and is re-read when its modification time changes.
+//
+// Groups never enter through the two lists above. WHATSAPP_SEND_ALLOWLIST_GROUP
+// names, by its full JID, the single group a restricted instance may write to.
 
-var sendGuard = newSendGuardFromEnv(os.Getenv("WHATSAPP_SEND_ALLOWLIST")).withExtraFile(os.Getenv("WHATSAPP_SEND_ALLOWLIST_FILE"))
+var sendGuard = newSendGuardFromEnv(os.Getenv("WHATSAPP_SEND_ALLOWLIST")).
+	withExtraFile(os.Getenv("WHATSAPP_SEND_ALLOWLIST_FILE")).
+	withGroup(os.Getenv("WHATSAPP_SEND_ALLOWLIST_GROUP"))
 
 const extraFileCheckEvery = 2 * time.Second
 
+var singleGroupJID = regexp.MustCompile(`^[0-9-]+@g\.us$`)
+
 type sendAllowlist struct {
 	users map[string]struct{}
+	group string
 
 	extraPath string
 	mu        sync.Mutex
@@ -60,6 +69,16 @@ func (g *sendAllowlist) withExtraFile(path string) *sendAllowlist {
 		return nil
 	}
 	g.extraPath = strings.TrimSpace(path)
+	return g
+}
+
+func (g *sendAllowlist) withGroup(jid string) *sendAllowlist {
+	if g == nil {
+		return nil
+	}
+	if jid = strings.TrimSpace(jid); singleGroupJID.MatchString(jid) {
+		g.group = jid
+	}
 	return g
 }
 
@@ -111,6 +130,9 @@ func normalizeGuardUser(s string) string {
 
 func (g *sendAllowlist) allows(recipient string) bool {
 	if g == nil {
+		return true
+	}
+	if g.group != "" && strings.TrimSpace(recipient) == g.group {
 		return true
 	}
 	u := normalizeGuardUser(recipient)

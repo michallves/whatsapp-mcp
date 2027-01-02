@@ -118,3 +118,26 @@ func TestSendAllowlistExtraFileNeverUnlocks(t *testing.T) {
 		t.Fatal("groups never enter the allowlist")
 	}
 }
+
+func TestSendGuardSingleGroup(t *testing.T) {
+	g := newSendGuardFromEnv("5585999990000").withGroup("120363000000000001@g.us")
+	for recipient, want := range map[string]bool{
+		"120363000000000001@g.us": true,
+		"120363000000000002@g.us": false,
+		"120363000000000001":      false,
+		"5585999990000":           true,
+		"5585999990001":           false,
+	} {
+		if got := g.allows(recipient); got != want {
+			t.Errorf("allows(%q) = %v, want %v", recipient, got, want)
+		}
+	}
+	for _, bad := range []string{"", "*", "120363000000000001@g.us,120363000000000002@g.us", "5585999990001"} {
+		if newSendGuardFromEnv("5585999990000").withGroup(bad).group != "" {
+			t.Errorf("withGroup(%q) must be ignored", bad)
+		}
+	}
+	if newSendGuardFromEnv("").withGroup("120363000000000001@g.us") != nil {
+		t.Error("an open instance stays open")
+	}
+}
