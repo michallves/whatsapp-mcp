@@ -244,7 +244,28 @@ func describeRichMessage(msg *waE2E.Message) string {
 	if order := msg.GetOrderMessage(); order != nil {
 		return describeOrder(order)
 	}
+	if loc := msg.GetLocationMessage(); loc != nil {
+		return describeLocation(loc.GetDegreesLatitude(), loc.GetDegreesLongitude(), loc.GetName(), loc.GetAddress())
+	}
+	if live := msg.GetLiveLocationMessage(); live != nil {
+		return describeLocation(live.GetDegreesLatitude(), live.GetDegreesLongitude(), live.GetCaption(), "")
+	}
 	return ""
+}
+
+// describeLocation renders a received pin as "[Localização: lat,lng] name, address".
+func describeLocation(lat, lng float64, name, address string) string {
+	text := fmt.Sprintf("[Localização: %.6f,%.6f]", lat, lng)
+	var place []string
+	for _, part := range []string{name, address} {
+		if part = strings.TrimSpace(part); part != "" {
+			place = append(place, part)
+		}
+	}
+	if len(place) == 0 {
+		return text
+	}
+	return text + " " + strings.Join(place, ", ")
 }
 
 func (store *MessageStore) SavePoll(id, chatJID, creator string, poll *waE2E.PollCreationMessage, at time.Time) error {
